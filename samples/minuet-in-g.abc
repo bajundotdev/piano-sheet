@@ -1,0 +1,13 @@
+X:2
+T:Minuet in G
+C:Christian Petzold (BWV Anh. 114)
+M:3/4
+L:1/8
+Q:1/4=120
+K:G
+V:RH clef=treble name="Piano"
+V:LH clef=bass
+[V:RH] d2 GA Bc | d2 G2 G2 | e2 cd ef | g2 G2 G2 |
+[V:LH] [G,B,D]4 A,2 | B,6 | C6 | B,6 |
+[V:RH] c2 dc BA | B2 cB AG | F2 GA BG | A6 |]
+[V:LH] A,6 | G,6 | D,4 B,,2 | C,2 D,2 D,,2 |]

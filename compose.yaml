@@ -1,0 +1,37 @@
+name: sheet-piano
+
+x-image: &image
+  image: sheet-piano:latest
+  build:
+    context: .
+    args:
+      WITH_OMR: ${WITH_OMR:-1}
+
+services:
+  # One-shot: downloads the Salamander Grand Piano SF2 (~310 MB) into ./soundfonts if missing.
+  soundfont:
+    <<: *image
+    command: ["python", "-m", "app.fetch_soundfont"]
+    volumes:
+      - ./soundfonts:/soundfonts
+    restart: "no"
+
+  app:
+    <<: *image
+    depends_on:
+      soundfont:
+        condition: service_completed_successfully
+    ports:
+      - "${PORT:-8000}:8000"
+    environment:
+      SYNTH_GAIN: ${SYNTH_GAIN:-1.2}
+      # Point at any other .sf2 dropped into ./soundfonts, e.g. /soundfonts/MyPiano.sf2
+      SOUNDFONT: ${SOUNDFONT:-/soundfonts/SalamanderGrandPiano.sf2}
+    volumes:
+      - ./soundfonts:/soundfonts
+      - scores:/data
+      - ./work:/work
+    restart: unless-stopped
+
+volumes:
+  scores:

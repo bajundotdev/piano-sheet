@@ -1,0 +1,18 @@
+[project]
+name = "sheet-piano"
+version = "1.0.0"
+description = "Engrave MusicXML/ABC (or an OMR-read scan) and play it on a Salamander grand piano."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.162,<1",
+    "uvicorn[standard]>=0.54,<1",
+    "python-multipart>=0.0.33",
+    "verovio>=6.4.1,<7",
+    "music21>=10.5,<11",
+]
+
+[project.optional-dependencies]
+omr = ["homr[cpu]>=0.7.1,<0.8"]
+
+[tool.uv]
+package = false

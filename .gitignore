@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.claude/
+# SoundFonts are downloaded at runtime (1.27 GB)
+soundfonts/*
+!soundfonts/.gitkeep
+# Batch CLI inputs/outputs
+work/*
+!work/.gitkeep

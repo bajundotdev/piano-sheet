@@ -1,0 +1,13 @@
+X:1
+T:Ode to Joy
+C:Ludwig van Beethoven
+M:4/4
+L:1/4
+Q:1/4=108
+K:D
+V:RH clef=treble name="Piano"
+V:LH clef=bass
+[V:RH] F F G A | A G F E | D D E F | F3/2 E/ E2 |
+[V:LH] [D,A,]2 [D,A,]2 | [A,,E,]2 [D,A,]2 | [D,A,]2 [G,,D,]2 | [A,,E,]4 |
+[V:RH] F F G A | A G F E | D D E F | E3/2 D/ D2 |]
+[V:LH] [D,A,]2 [D,A,]2 | [A,,E,]2 [D,A,]2 | [D,A,]2 [G,,D,]2 | [A,,E,]2 [D,F,A,]2 |]

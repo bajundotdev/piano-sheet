@@ -1,0 +1,19 @@
+import os
+from pathlib import Path
+
+DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
+SCORES_DIR = DATA_DIR / "scores"
+SAMPLES_DIR = Path(os.environ.get("SAMPLES_DIR", Path(__file__).resolve().parent.parent / "samples"))
+SOUNDFONT_DIR = Path(os.environ.get("SOUNDFONT_DIR", "/soundfonts"))
+SOUNDFONT = Path(os.environ.get("SOUNDFONT", SOUNDFONT_DIR / "SalamanderGrandPiano.sf2"))
+SOUNDFONT_URL = os.environ.get(
+    "SOUNDFONT_URL",
+    "https://freepats.zenvoid.org/Piano/SalamanderGrandPiano/SalamanderGrandPiano-SF2-V3+20200602.tar.xz",
+)
+SYNTH_GAIN = float(os.environ.get("SYNTH_GAIN", "1.2"))
+SAMPLE_RATE = int(os.environ.get("SAMPLE_RATE", "44100"))
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "40"))
+OMR_TIMEOUT_S = int(os.environ.get("OMR_TIMEOUT_S", "900"))
+
+NOTATION_EXT = {".abc": "abc", ".musicxml": "musicxml", ".xml": "musicxml", ".mxl": "mxl", ".mei": "mei", ".krn": "humdrum"}
+SCAN_EXT = {".png", ".jpg", ".jpeg", ".pdf"}

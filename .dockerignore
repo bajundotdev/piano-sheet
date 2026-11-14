@@ -1,0 +1,7 @@
+.venv
+.git
+soundfonts
+work
+**/__pycache__
+*.pyc
+.DS_Store
