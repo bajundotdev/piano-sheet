@@ -12,7 +12,9 @@
   --focus: #2b59c3;
   --serif: "Spectral", "Iowan Old Style", Georgia, serif;
   --sans: "Public Sans", -apple-system, "Segoe UI", system-ui, sans-serif;
-  --transport-h: 132px;
+  --transport-h: 150px;
+  /* part colours: voices top to bottom, then piano */
+  --p1: #a3162d; --p2: #a8660f; --p3: #23744a; --p4: #2557b8; --pp: #6a3d9a;
   color-scheme: light;
 }
 
@@ -143,7 +145,7 @@ textarea {
 /* ---------- transport + keyboard ---------- */
 .transport {
   position: fixed; left: 0; right: 0; bottom: 0; height: var(--transport-h);
-  background: var(--panel); border-top: 1px solid var(--rule); display: grid; grid-template-rows: auto 1fr;
+  background: var(--panel); border-top: 1px solid var(--rule); display: grid; grid-template-rows: auto auto 1fr;
   z-index: 10;
 }
 .controls { display: flex; align-items: center; gap: 14px; padding: 10px 20px 8px; }
@@ -165,7 +167,7 @@ textarea {
 .tempo input { width: 140px; accent-color: var(--felt); }
 .tempo output { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-.keys { position: relative; display: flex; margin: 0 20px 10px; border-top: 3px solid var(--felt); }
+.keys { position: relative; display: flex; margin: 0 20px 10px; border-top: 3px solid var(--felt); cursor: pointer; touch-action: manipulation; }
 .keys .w {
   flex: 1; background: var(--ivory); border: 1px solid #b9bfcc; border-top: 0; border-left-width: 0;
   border-radius: 0 0 3px 3px; position: relative;
@@ -188,7 +190,7 @@ textarea {
 
 /* ---------- narrow screens ---------- */
 @media (max-width: 860px) {
-  :root { --transport-h: 150px; }
+  :root { --transport-h: 170px; }
   .masthead { padding: 16px; }
   .layout { grid-template-columns: 1fr; }
   .panel { border-right: 0; border-bottom: 1px solid var(--rule); padding: 0 16px 8px; }
@@ -199,3 +201,56 @@ textarea {
   .tempo input { width: 110px; }
   .keys { margin: 0 16px 8px; }
 }
+
+/* ---------- parts mixer ---------- */
+.quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.quick .ghost { padding: 5px 10px; font-size: 13px; }
+.parts { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 4px; }
+.part { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px; padding: 5px 0; }
+.part.off .part-name { color: var(--ink-soft); text-decoration: line-through; text-decoration-color: var(--rule); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--felt)); }
+.part-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part select { font-size: 12px; padding: 3px 4px; width: 92px; }
+.toggle { border: 1px solid var(--rule); background: transparent; border-radius: 6px; width: 26px; height: 24px; padding: 0; font-size: 12px; font-weight: 600; cursor: pointer; }
+.toggle[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.toggle.solo[aria-pressed="true"] { background: var(--felt); border-color: var(--felt); color: #fff; }
+.hint { font-size: 13px; color: var(--ink-soft); margin: 6px 0 0; }
+.wide { width: 100%; margin-top: 8px; }
+.file-btn { position: relative; display: inline-flex; align-items: center; }
+.file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.file-btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.source { margin: 0 0 4px; font-size: 14px; }
+
+/* ---------- sing-along tuner ---------- */
+.tuner { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; padding: 10px 0 2px; }
+.tuner > div:not(.meter) { display: grid; }
+.tuner-k { font-size: 12px; color: var(--ink-soft); }
+.tuner strong { font: 600 24px/1.2 var(--serif); font-variant-numeric: tabular-nums; }
+.tuner small { font-size: 12px; color: var(--ink-soft); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.tuner.in-tune #tuner-you { color: var(--p3); }
+.meter { grid-column: 1 / -1; position: relative; height: 8px; border-radius: 4px; background: var(--rule); }
+.meter-mid { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink-soft); }
+.meter-needle { position: absolute; top: -2px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--ink-soft); left: 50%; opacity: 0; transition: left 60ms linear; }
+.tuner.live .meter-needle { opacity: 1; }
+.tuner.in-tune .meter-needle { background: var(--p3); }
+
+/* ---------- part colours on the score and keys ---------- */
+.paper .playing.c1, .paper .playing.c1 * { fill: var(--p1) !important; stroke: var(--p1); }
+.paper .playing.c2, .paper .playing.c2 * { fill: var(--p2) !important; stroke: var(--p2); }
+.paper .playing.c3, .paper .playing.c3 * { fill: var(--p3) !important; stroke: var(--p3); }
+.paper .playing.c4, .paper .playing.c4 * { fill: var(--p4) !important; stroke: var(--p4); }
+.paper .playing.cp, .paper .playing.cp * { fill: var(--pp) !important; stroke: var(--pp); }
+.keys .down.c1 { background: var(--p1) !important; }
+.keys .down.c2 { background: var(--p2) !important; }
+.keys .down.c3 { background: var(--p3) !important; }
+.keys .down.c4 { background: var(--p4) !important; }
+.keys .down.cp { background: var(--pp) !important; }
+.paper g.staff.muted { opacity: .25; }
+.paper .heard, .paper .heard * { fill: var(--focus) !important; }
+
+.now {
+  display: flex; gap: 4px 14px; margin: 0 20px 4px; min-height: 1.4em; font-size: 13px; color: var(--ink-soft);
+  white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums;
+}
+.now b { font-weight: 600; color: var(--ink); }
+.now span { color: var(--ink-soft); }

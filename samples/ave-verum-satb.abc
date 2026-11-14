@@ -1,0 +1,34 @@
+X: 1
+T: Ave Verum Corpus (SATB + Grand Piano Reduction)
+C: Wolfgang Amadeus Mozart (K. 618)
+M: 4/4
+L: 1/4
+Q: 1/4=84
+%%score [ 1 2 3 4 ] { 5 | 6 }
+K: D
+V:1 clef=treble name="Soprano" sname="S."
+A2 d F | A ^G G2 | G B A G | G F F2 |
+w: A-ve, a-ve ve-rum cor-pus, na-tum de Ma-ri-a
+E2 E F | G2 F E | E2 D2 | E4 |]
+w: Vir-gi-ne, ve-re pas-sum im-mo-la-tum.
+V:2 clef=alto name="Alto (C-Clef)" sname="A."
+F2 F D | F E E2 | E G F E | E D D2 |
+w: A-ve, a-ve ve-rum cor-pus, na-tum de Ma-ri-a
+C2 C D | E2 D C | D2 B,2 | C4 |]
+w: Vir-gi-ne, ve-re pas-sum im-mo-la-tum.
+V:3 clef=tenor name="Tenor (C-Clef)" sname="T."
+D2 A, A, | B, B, B,2 | B, E D B, | A, A, A,2 |
+w: A-ve, a-ve ve-rum cor-pus, na-tum de Ma-ri-a
+A,2 A, A, | A,2 A, A, | A,2 ^G,2 | A,4 |]
+w: Vir-gi-ne, ve-re pas-sum im-mo-la-tum.
+V:4 clef=bass name="Bass (F-Clef)" sname="B."
+D,2 D, D, | D, D, D,2 | C, C, C, C, | D, D, D,2 |
+w: A-ve, a-ve ve-rum cor-pus, na-tum de Ma-ri-a
+A,,2 A,, A,, | A,,2 A,, A,, | B,,2 E,2 | A,,4 |]
+w: Vir-gi-ne, ve-re pas-sum im-mo-la-tum.
+V:5 clef=treble name="Piano RH" sname="Pno. RH"
+[FAd]2 [FAd] [DF] | [FA] [E^G] [EG]2 | [EG] [GB] [FA] [EG] | [EG] [DF] [DF]2 |
+[CE]2 [CE] [DF] | [EG]2 [DF] [CE] | [DE]2 [B,D]2 | [CE]4 |]
+V:6 clef=bass name="Piano LH (Bass)" sname="Pno. LH"
+[D,,D,]2 [D,,D,]2 | [D,,D,]2 [D,,D,]2 | [C,,C,]2 [A,,,A,,]2 | [D,,D,]2 [D,,D,]2 |
+[A,,,A,,]2 [A,,,A,,]2 | [A,,,A,,]2 [A,,,A,,]2 | [B,,,B,,]2 [E,,E,]2 | [A,,,A,,]4 |]

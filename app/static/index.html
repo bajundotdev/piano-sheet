@@ -37,6 +37,27 @@
         <p class="status" id="status" role="status" aria-live="polite"></p>
       </section>
 
+      <section id="parts-section" hidden>
+        <h2>Parts</h2>
+        <div class="quick" id="part-presets" role="group" aria-label="Play groups of parts">
+          <button type="button" class="ghost" data-preset="all">Everything</button>
+          <button type="button" class="ghost" data-preset="voices">Voices only</button>
+          <button type="button" class="ghost" data-preset="piano">Piano only</button>
+        </div>
+        <ul class="parts" id="parts"></ul>
+        <div class="field" id="clef-layout-field" hidden>
+          <label for="clef-layout">Choir clefs</label>
+          <select id="clef-layout">
+            <option value="">As written</option>
+            <option value="treble,alto,tenor,bass">Treble, alto, tenor, bass</option>
+            <option value="soprano,alto,tenor,baritone">Soprano, alto, tenor, baritone</option>
+            <option value="treble,treble,treble8vb,bass">Modern choral (tenor in treble 8vb)</option>
+            <option value="mezzo,alto,tenor,baritone">C clefs throughout</option>
+          </select>
+        </div>
+        <p class="hint">Muting a part re-renders the piano without it. Shift-click a note to hear every part at that beat.</p>
+      </section>
+
       <section id="editor-section" hidden>
         <h2>ABC notation</h2>
         <textarea id="editor" spellcheck="false" aria-label="ABC notation" rows="12"></textarea>
@@ -53,6 +74,10 @@
             <button type="button" id="t-up" aria-label="Transpose up a semitone">+</button>
           </div>
         </div>
+        <div class="field" id="key-field" hidden>
+          <label for="key-target">Key</label>
+          <select id="key-target"></select>
+        </div>
         <div class="field">
           <label for="zoom">Zoom</label>
           <input type="range" id="zoom" min="24" max="80" step="2" value="40">
@@ -61,6 +86,33 @@
           <label for="follow">Follow playback</label>
           <input type="checkbox" id="follow" checked>
         </div>
+      </section>
+
+      <section>
+        <h2>Sing along</h2>
+        <div class="field">
+          <label for="tuner-staff">Match</label>
+          <select id="tuner-staff"><option value="auto">Highest sounding note</option></select>
+        </div>
+        <div class="tuner" id="tuner">
+          <div><span class="tuner-k">Target</span><strong id="tuner-target">–</strong><small id="tuner-target-hz"></small></div>
+          <div><span class="tuner-k">You</span><strong id="tuner-you">–</strong><small id="tuner-cents"></small></div>
+          <div class="meter" aria-hidden="true"><span class="meter-mid"></span><span class="meter-needle" id="tuner-needle"></span></div>
+        </div>
+        <button type="button" id="mic" class="ghost wide" aria-pressed="false">Start microphone</button>
+      </section>
+
+      <section>
+        <h2>Audio</h2>
+        <p class="source" id="source-label">Grand piano, rendered from the score.</p>
+        <div class="row">
+          <label class="ghost file-btn">
+            <input type="file" id="recording" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a">
+            Use a recording…
+          </label>
+          <button type="button" id="source-piano" class="ghost" hidden>Back to piano</button>
+        </div>
+        <p class="hint">A recording plays in place of the piano and the score follows it from bar 1.</p>
       </section>
 
       <section>
@@ -94,10 +146,11 @@
       <input type="range" id="scrub" min="0" max="1000" value="0" step="1" aria-label="Position" disabled>
       <label class="tempo">
         <span>Tempo <output id="tempo-val">100%</output></span>
-        <input type="range" id="tempo" min="50" max="150" step="5" value="100">
+        <input type="range" id="tempo" min="50" max="175" step="5" value="100">
       </label>
     </div>
-    <div class="keys" id="keys" aria-hidden="true"></div>
+    <p class="now" id="now" aria-live="off"></p>
+    <div class="keys" id="keys" title="Click a key to hear it"></div>
   </footer>
 
   <audio id="audio" preload="auto"></audio>

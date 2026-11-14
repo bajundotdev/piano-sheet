@@ -1,0 +1,34 @@
+X: 1
+T: Ode to Joy (SATB Choir & Grand Piano Accompaniment)
+C: Ludwig van Beethoven (Arr. SATB + Piano)
+M: 4/4
+L: 1/4
+Q: 1/4=108
+%%score [ 1 2 3 4 ] { 5 | 6 }
+K: C
+V:1 clef=treble name="Soprano" sname="S."
+E E F G | G F E D | C C D E | E3/2 D/2 D2 |
+w: Joy-ful, joy-ful, we a-dore Thee, God of glo-ry, Lord of love!
+E E F G | G F E D | C C D E | D3/2 C/2 C2 |]
+w: Hearts un-fold like flow'rs be-fore Thee, Hail Thee as the sun a-bove.
+V:2 clef=alto name="Alto (C-Clef)" sname="A."
+C C D E | E D C B, | A, A, B, C | C3/2 B,/2 B,2 |
+w: Joy-ful, joy-ful, we a-dore Thee, God of glo-ry, Lord of love!
+C C D E | E D C B, | A, A, B, C | B,3/2 C/2 C2 |]
+w: Hearts un-fold like flow'rs be-fore Thee, Hail Thee as the sun a-bove.
+V:3 clef=tenor name="Tenor (C-Clef)" sname="T."
+G, G, A, B, | C B, C G, | E, E, G, G, | G,3/2 G,/2 G,2 |
+w: Joy-ful, joy-ful, we a-dore Thee, God of glo-ry, Lord of love!
+G, G, A, B, | C B, C G, | E, E, G, G, | F,3/2 E,/2 E,2 |]
+w: Hearts un-fold like flow'rs be-fore Thee, Hail Thee as the sun a-bove.
+V:4 clef=bass name="Bass (F-Clef)" sname="B."
+C, C, C, C, | G,, G,, A,, B,, | A,, A,, G,, C, | G,,3/2 G,,/2 G,,2 |
+w: Joy-ful, joy-ful, we a-dore Thee, God of glo-ry, Lord of love!
+C, C, C, C, | G,, G,, A,, B,, | A,, A,, G,, E,, | G,,3/2 C,/2 C,2 |]
+w: Hearts un-fold like flow'rs be-fore Thee, Hail Thee as the sun a-bove.
+V:5 clef=treble name="Piano RH" sname="Pno. RH"
+[Gce] [Gce] [Acf] [Bdg] | [ceg] [Bdf] [Gce] [GBd] | [EAc] [EAc] [GBd] [Gce] | [Gce]3/2 [FBd]/2 [GBd]2 |
+[Gce] [Gce] [Acf] [Bdg] | [ceg] [Bdf] [Gce] [GBd] | [EAc] [EAc] [GBd] [Gce] | [FBd]3/2 [EGc]/2 [EGc]2 |]
+V:6 clef=bass name="Piano LH (Bass)" sname="Pno. LH"
+[C,,C,]2 [E,,E,]2 | [G,,G,]2 [A,,A,][B,,B,] | [A,,A,]2 [G,,G,][C,,C,] | [G,,,G,,]2 [G,,,G,,]2 |
+[C,,C,]2 [E,,E,]2 | [G,,G,]2 [A,,A,][B,,B,] | [A,,A,]2 [G,,G,][E,,E,] | [G,,,G,,]2 [C,,C,]2 |]

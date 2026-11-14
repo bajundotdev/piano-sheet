@@ -1,0 +1,26 @@
+X: 1
+T: Jesu, Joy of Man's Desiring (SATB Chorale + Grand Piano)
+C: Johann Sebastian Bach (BWV 147)
+M: 3/4
+L: 1/4
+Q: 1/4=96
+%%score [ 1 2 3 4 ] { 5 | 6 }
+K: G
+V:1 clef=treble name="Soprano" sname="S."
+G A B | d c c | e d d | g f g | d B G | A B c | d c B | A3 | G3 |]
+w: Je-su, joy of man's de-sir-ing, Ho-ly wis-dom, love most bright; Drawn by Thee, our souls a-spir-ing, Soar!
+V:2 clef=alto name="Alto (C-Clef)" sname="A."
+D F G | G E A | G G F | G A G | G G D | F G E | F E D | D3 | D3 |]
+w: Je-su, joy of man's de-sir-ing, Ho-ly wis-dom, love most bright; Drawn by Thee, our souls a-spir-ing, Soar!
+V:3 clef=tenor name="Tenor (C-Clef)" sname="T."
+B, D D | B, C E | C B, A, | B, D D | B, D B, | D D C | A, G, G, | F,3 | B,3 |]
+w: Je-su, joy of man's de-sir-ing, Ho-ly wis-dom, love most bright; Drawn by Thee, our souls a-spir-ing, Soar!
+V:4 clef=bass name="Bass (F-Clef)" sname="B."
+G, D, G,, | G, A, C, | C, G, D, | E, D, B,, | G,, G,, B,, | D, G, A, | F, G, G,, | D,3 | G,,3 |]
+w: Je-su, joy of man's de-sir-ing, Ho-ly wis-dom, love most bright; Drawn by Thee, our souls a-spir-ing, Soar!
+V:5 clef=treble name="Piano RH" sname="Pno. RH"
+B/2d/2 c/2d/2 g/2d/2 | b/2g/2 e/2g/2 a/2e/2 | g/2e/2 d/2g/2 f/2a/2 | g/2b/2 a/2f/2 g/2d/2 |
+B/2d/2 g/2d/2 B/2G/2 | F/2A/2 G/2B/2 E/2c/2 | A/2d/2 G/2c/2 G/2B/2 | F/2A/2 d/2A/2 F/2D/2 | [GBd]3 |]
+V:6 clef=bass name="Piano LH (Bass)" sname="Pno. LH"
+[G,,G,] [D,,D,] [G,,,G,,] | [G,,G,] [A,,A,] [C,,C,] | [C,,C,] [G,,G,] [D,,D,] | [E,,E,] [D,,D,] [B,,,B,,] |
+[G,,,G,,] [G,,G,] [B,,B,] | [D,D] [G,,G,] [A,,A,] | [F,,F,] [G,,G,] [G,,,G,,] | [D,,D,] [A,,,A,,] [D,,D,] | [G,,,G,,]3 |]

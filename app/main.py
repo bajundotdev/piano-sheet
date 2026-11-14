@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Path as Path_
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -101,6 +102,7 @@ def health() -> dict:
         "soundfont": {"ready": synth.soundfont_ready(), "file": SOUNDFONT.name},
         "omr": omr.available(),
         "formats": sorted(set(NOTATION_EXT) | SCAN_EXT),
+        "clefs": list(engrave.CLEFS),
     }
 
 
@@ -192,10 +194,13 @@ def render(
     transpose: Transpose = 0,
     width: Annotated[int, Query(ge=300, le=60000)] = 2100,
     scale: Annotated[int, Query(ge=15, le=120)] = 40,
+    clefs: Annotated[str, Query(max_length=400, description="per staff, e.g. 2:alto,3:tenor")] = "",
 ) -> dict:
     d = _score_dir(score_id)
     try:
-        return engrave.engrave(_notation(d), transpose=transpose, page_width=width, scale=scale)
+        return engrave.engrave(
+            _notation(d), transpose=transpose, page_width=width, scale=scale, clefs=_parse_clefs(clefs)
+        )
     except engrave.EngraveError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -211,32 +216,57 @@ def info(score_id: str) -> dict:
         return {"error": f"Couldn't analyse this score: {exc}"}
 
 
-def _midi(d: Path, transpose: int) -> Path:
-    out = d / f"cache_t{transpose}.mid"
+def _parse_clefs(value: str) -> dict[int, str]:
+    out: dict[int, str] = {}
+    for item in filter(None, value.split(",")):
+        n, _, name = item.partition(":")
+        if not n.strip().isdigit() or name.strip() not in engrave.CLEFS:
+            raise HTTPException(422, f"Unknown clef setting '{item}'. Use staff:clef with one of {', '.join(engrave.CLEFS)}.")
+        out[int(n)] = name.strip()
+    return out
+
+
+def _parse_mute(value: str) -> frozenset[int]:
+    try:
+        return frozenset(int(v) for v in value.split(",") if v.strip())
+    except ValueError as exc:
+        raise HTTPException(422, "mute is a comma-separated list of staff numbers, e.g. 5,6") from exc
+
+
+Mute = Annotated[str, Query(max_length=200, description="staff numbers to silence, e.g. 5,6")]
+
+
+def _mix_key(transpose: int, mute: frozenset[int]) -> str:
+    return f"t{transpose}" + (f"_m{'-'.join(map(str, sorted(mute)))}" if mute else "")
+
+
+def _midi(d: Path, transpose: int, mute: frozenset[int] = frozenset()) -> Path:
+    out = d / f"cache_{_mix_key(transpose, mute)}.mid"
     if not out.exists():
         try:
-            out.write_bytes(engrave.midi_bytes(_notation(d), transpose=transpose))
+            out.write_bytes(engrave.midi_bytes(_notation(d), transpose=transpose, mute=mute))
         except engrave.EngraveError as exc:
             raise HTTPException(422, str(exc)) from exc
     return out
 
 
 @app.get("/api/scores/{score_id}/score.mid")
-def midi(score_id: str, transpose: Transpose = 0) -> FileResponse:
+def midi(score_id: str, transpose: Transpose = 0, mute: Mute = "") -> FileResponse:
     d = _score_dir(score_id)
     with _lock(score_id):
-        path = _midi(d, transpose)
+        path = _midi(d, transpose, _parse_mute(mute))
     return FileResponse(path, media_type="audio/midi", filename=f"{_meta(d)['name']}.mid")
 
 
 @app.get("/api/scores/{score_id}/audio.wav")
-def audio(score_id: str, transpose: Transpose = 0, download: bool = False) -> FileResponse:
+def audio(score_id: str, transpose: Transpose = 0, mute: Mute = "", download: bool = False) -> FileResponse:
     d = _score_dir(score_id)
-    wav = d / f"cache_t{transpose}.wav"
+    muted = _parse_mute(mute)
+    wav = d / f"cache_{_mix_key(transpose, muted)}.wav"
     with _lock(score_id):
         if not wav.exists():
             try:
-                synth.render_wav(_midi(d, transpose), wav)
+                synth.render_wav(_midi(d, transpose, muted), wav)
             except synth.SynthError as exc:
                 raise HTTPException(503, str(exc)) from exc
     return FileResponse(
@@ -263,6 +293,27 @@ def musicxml(score_id: str, transpose: Transpose = 0) -> FileResponse:
                 except Exception as exc:
                     raise HTTPException(422, f"Couldn't convert to MusicXML: {exc}") from exc
     return FileResponse(out, media_type="application/vnd.recordare.musicxml+xml", filename=f"{meta['name']}.musicxml")
+
+
+NOTES_DIR = SCORES_DIR.parent / "notes"
+
+
+@app.get("/api/note/{pitch}.wav")
+def note(pitch: Annotated[int, Path_(ge=21, le=108)]) -> FileResponse:
+    """One Salamander piano note (A0..C8) for auditioning notes, chords and keys. Rendered once, then cached."""
+    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    wav = NOTES_DIR / f"{pitch}.wav"
+    with _lock(f"note:{pitch}"):
+        if not wav.exists():
+            mid = NOTES_DIR / f"{pitch}.mid"
+            mid.write_bytes(engrave.single_note_midi(pitch))
+            try:
+                synth.render_wav(mid, wav)
+            except synth.SynthError as exc:
+                raise HTTPException(503, str(exc)) from exc
+            finally:
+                mid.unlink(missing_ok=True)
+    return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @app.get("/api/scores/{score_id}/scan")
