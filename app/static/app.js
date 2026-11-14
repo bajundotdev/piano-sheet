@@ -145,6 +145,7 @@ async function loadInfo() {
   const info = await api(`/api/scores/${id}/info`).catch(() => ({}));
   if (id !== state.id) return;
   const items = [];
+  if (info.title && state.meta.origin === "omr") el.title.textContent = info.title;
   if (info.composer) el.subtitle.textContent = info.composer + (state.meta.origin === "omr" ? ". Read from a scan with homr." : "");
   if (info.key) items.push(["Key", info.key]);
   if (info.time) items.push(["Time", info.time]);
@@ -393,7 +394,10 @@ window.addEventListener("resize", debounce(() => {
 
 // ---------- boot ----------
 await Promise.all([loadHealth(), loadSamples().catch(() => {})]);
-const fromHash = location.hash.slice(1);
-if (/^[0-9a-f]{32}$/.test(fromHash)) {
-  api(`/api/scores/${fromHash}`).then((m) => loadScore(m)).catch(() => history.replaceState(null, "", location.pathname));
+function openFromHash() {
+  const id = location.hash.slice(1);
+  if (!/^[0-9a-f]{32}$/.test(id) || id === state.id) return;
+  api(`/api/scores/${id}`).then((m) => loadScore(m)).catch(() => history.replaceState(null, "", location.pathname));
 }
+window.addEventListener("hashchange", openFromHash);
+openFromHash();

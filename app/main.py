@@ -274,4 +274,13 @@ def scan(score_id: str) -> FileResponse:
     return FileResponse(d / meta["scan"])
 
 
+@app.middleware("http")
+async def revalidate_ui(request, call_next):
+    # The UI is a few small files: make browsers revalidate (ETag) so rebuilds show up immediately.
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="ui")
