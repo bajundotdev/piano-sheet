@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sheet Piano</title>
+  <meta name="description" content="Engrave MusicXML, ABC or a scanned page and play it on a Salamander grand piano.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&display=swap" rel="stylesheet">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c5cd6'/%3E%3Cpath d='M20 6v14.5a4 4 0 1 1-2-3.46V9l-6 1.5v12a4 4 0 1 1-2-3.46V8.5z' fill='%23fff'/%3E%3C/svg%3E">
+  <script>
+    // Apply the saved or system theme before first paint.
+    try {
+      const t = localStorage.getItem("theme");
+      document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    } catch { document.documentElement.dataset.theme = "light"; }
+  </script>
+  <script type="module" src="/src/main.ts"></script>
+</head>
+<body class="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+
+  <!-- ===== Top bar ===== -->
+  <header class="z-30 flex h-14 items-center gap-1 border-b border-line bg-panel px-3 sm:gap-2 sm:px-4">
+    <a href="/" class="mr-1 flex items-center gap-2 rounded-lg pr-2 font-extrabold tracking-tight sm:mr-3" aria-label="Sheet Piano home">
+      <span class="grid size-8 place-items-center rounded-lg bg-accent text-white">
+        <svg viewBox="0 0 24 24" class="size-[18px]" fill="currentColor" aria-hidden="true"><path d="M15 4v10.9a3 3 0 1 1-1.5-2.6V7.2L9 8.3v9a3 3 0 1 1-1.5-2.6V7.1z"/></svg>
+      </span>
+      <span class="hidden sm:inline">Sheet Piano</span>
+    </a>
+
+    <nav class="flex items-center gap-0.5" aria-label="Main menu">
+      <button type="button" class="nav-btn" popovertarget="menu-file">File</button>
+      <button type="button" class="nav-btn" popovertarget="menu-samples">Samples</button>
+      <button type="button" class="nav-btn" popovertarget="menu-export" id="export-btn" disabled>Export</button>
+      <button type="button" class="nav-btn hidden md:inline-flex" popovertarget="menu-view">View</button>
+    </nav>
+
+    <div class="mx-2 hidden min-w-0 flex-1 items-baseline gap-3 lg:flex">
+      <h1 id="title" class="truncate text-[15px] font-bold">No score open</h1>
+      <p id="facts" class="truncate text-sm text-ink-soft"></p>
+    </div>
+    <div class="flex-1 lg:hidden"></div>
+
+    <p id="status" role="status" aria-live="polite" class="hidden max-w-xs truncate rounded-full px-3 py-1 text-xs font-semibold sm:block"></p>
+
+    <button type="button" class="icon-btn" id="theme-btn" aria-label="Switch light or dark theme" title="Theme">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="sidebar-btn" aria-controls="sidebar" aria-pressed="true" aria-label="Show or hide the side panel" title="Side panel (\)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/></svg>
+    </button>
+  </header>
+
+  <!-- Menus (popover API: light dismiss, Esc to close) -->
+  <div id="menu-file" popover class="menu">
+    <label class="menu-item cursor-pointer">
+      <svg viewBox="0 0 24 24" class="size-4 text-accent" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+      Open a file…
+      <input type="file" id="file" class="sr-only" accept=".musicxml,.xml,.mxl,.abc,.mei,.krn,.png,.jpg,.jpeg,.pdf">
+    </label>
+    <button type="button" class="menu-item" id="new-abc">
+      <svg viewBox="0 0 24 24" class="size-4 text-accent" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      New ABC tune
+    </button>
+    <hr>
+    <p class="px-3 py-1.5 text-xs leading-relaxed text-ink-soft">MusicXML, MXL, ABC or MEI. A PNG, JPG or PDF scan is read with homr first. You can also drop a file anywhere.</p>
+  </div>
+
+  <div id="menu-samples" popover class="menu max-w-80"><div id="sample-list"></div></div>
+
+  <div id="menu-export" popover class="menu"><div id="export-list"></div></div>
+
+  <div id="menu-view" popover class="menu">
+    <p class="menu-label">Sheet</p>
+    <label class="menu-item justify-between">Follow playback <input type="checkbox" class="switch view-follow" id="follow" checked></label>
+    <label class="menu-item justify-between">Highlight the current bar <input type="checkbox" class="switch view-band" id="band" checked></label>
+    <hr>
+    <p class="menu-label">Keyboard</p>
+    <label class="menu-item justify-between">Falling notes <input type="checkbox" class="switch view-falling" checked></label>
+    <label class="menu-item justify-between">Note names <select class="select h-8 w-28 view-labels"><option value="white">White keys</option><option value="all">All keys</option><option value="off">Off</option></select></label>
+  </div>
+
+  <!-- ===== Sheet + side panel ===== -->
+  <div class="flex min-h-0">
+    <main id="desk" class="relative min-w-0 flex-1 overflow-y-auto overscroll-contain">
+      <div class="mx-auto max-w-[1400px] px-3 py-4 sm:px-6 sm:py-6">
+        <div id="score" class="min-h-[60vh] rounded-2xl bg-white px-3 py-5 text-[#1b1922] shadow-sm ring-1 ring-line sm:px-7">
+          <div id="empty" class="grid min-h-[56vh] place-items-center text-center">
+            <div class="max-w-md px-4">
+              <p class="text-2xl font-extrabold tracking-tight">Nothing on the stand yet</p>
+              <p class="mt-2 text-ink-soft">Drop a MusicXML or ABC file, a photo of a page, or start with a sample.</p>
+              <div id="empty-samples" class="mt-5 flex flex-wrap justify-center gap-2"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Zoom, floating at the sheet's lower left as in the reference -->
+      <div class="pointer-events-none sticky bottom-3 z-10 flex gap-2 px-4 sm:px-8">
+        <button type="button" class="icon-btn pointer-events-auto shadow-md" id="zoom-in" aria-label="Zoom in" title="Zoom in (+)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2M11 8v6M8 11h6"/></svg>
+        </button>
+        <button type="button" class="icon-btn pointer-events-auto shadow-md" id="zoom-out" aria-label="Zoom out" title="Zoom out (−)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2M8 11h6"/></svg>
+        </button>
+      </div>
+    </main>
+
+    <!-- Side panel: sits beside the sheet only; the keyboard dock below keeps its full width -->
+    <aside id="sidebar" class="flex w-[22rem] max-w-[90vw] shrink-0 flex-col border-l border-line bg-panel max-md:absolute max-md:top-14 max-md:right-0 max-md:bottom-[var(--dock-h,0px)] max-md:z-20 max-md:shadow-2xl" aria-label="Score tools">
+      <div role="tablist" aria-label="Panels" class="flex gap-1 overflow-x-auto border-b border-line px-3 pt-3" id="tabs">
+        <button type="button" role="tab" class="tab" data-tab="parts" id="tab-parts">Parts</button>
+        <button type="button" role="tab" class="tab" data-tab="arrange">Arrange</button>
+        <button type="button" role="tab" class="tab" data-tab="practice">Practice</button>
+        <button type="button" role="tab" class="tab" data-tab="audio">Audio</button>
+        <button type="button" role="tab" class="tab" data-tab="abc" id="tab-abc">ABC</button>
+      </div>
+
+      <div class="min-h-0 flex-1 overflow-y-auto p-4">
+        <!-- Parts -->
+        <section role="tabpanel" data-panel="parts" class="space-y-4">
+          <p id="parts-empty" class="text-sm text-ink-soft">Open a score with more than one part to mute, solo or re-clef them.</p>
+          <div id="parts-tools" class="space-y-4" hidden>
+            <div class="flex flex-wrap gap-2" id="part-presets" role="group" aria-label="Play groups of parts">
+              <button type="button" class="chip" data-preset="all">Everything</button>
+              <button type="button" class="chip" data-preset="voices">Voices only</button>
+              <button type="button" class="chip" data-preset="piano">Piano only</button>
+            </div>
+            <ul id="parts" class="divide-y divide-line rounded-xl border border-line"></ul>
+            <label class="block space-y-1.5" id="clef-layout-field" hidden>
+              <span class="field-label">Choir clefs</span>
+              <select id="clef-layout" class="select">
+                <option value="">As written</option>
+                <option value="treble,alto,tenor,bass">Treble, alto, tenor, bass</option>
+                <option value="soprano,alto,tenor,baritone">Soprano, alto, tenor, baritone</option>
+                <option value="treble,treble,treble8vb,bass">Modern choral (tenor in treble 8vb)</option>
+                <option value="mezzo,alto,tenor,baritone">C clefs throughout</option>
+              </select>
+            </label>
+            <p class="text-xs leading-relaxed text-ink-soft">Muting a part re-renders the piano without it. Click a note to hear it; Shift-click to hear every part at that beat.</p>
+          </div>
+        </section>
+
+        <!-- Arrange -->
+        <section role="tabpanel" data-panel="arrange" class="space-y-5" hidden>
+          <div class="space-y-1.5">
+            <span class="field-label" id="transpose-label">Transpose</span>
+            <div class="flex items-center gap-2" role="group" aria-labelledby="transpose-label">
+              <button type="button" class="icon-btn" id="t-down" aria-label="Transpose down a semitone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+              <output id="t-val" class="w-14 text-center text-lg font-extrabold tabular-nums">0</output>
+              <button type="button" class="icon-btn" id="t-up" aria-label="Transpose up a semitone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>
+              <span class="text-sm text-ink-soft">semitones</span>
+            </div>
+          </div>
+          <label class="block space-y-1.5" id="key-field" hidden>
+            <span class="field-label">Play it in</span>
+            <select id="key-target" class="select"></select>
+          </label>
+          <div class="space-y-1.5">
+            <span class="field-label">Zoom <output id="zoom-val" class="text-ink">100%</output></span>
+            <input type="range" id="zoom" min="24" max="80" step="2" value="40" class="w-full accent-accent" aria-label="Zoom">
+          </div>
+        </section>
+
+        <!-- Practice -->
+        <section role="tabpanel" data-panel="practice" class="space-y-4" hidden>
+          <label class="block space-y-1.5">
+            <span class="field-label">Sing against</span>
+            <select id="tuner-staff" class="select"><option value="auto">Highest sounding note</option></select>
+          </label>
+          <div id="tuner" class="space-y-4 rounded-xl border border-line p-4">
+            <div class="grid grid-cols-2 gap-3">
+              <div><p class="field-label">Target</p><p id="tuner-target" class="text-3xl font-extrabold tabular-nums">–</p><p id="tuner-target-hz" class="text-xs text-ink-soft"></p></div>
+              <div><p class="field-label">You</p><p id="tuner-you" class="text-3xl font-extrabold tabular-nums">–</p><p id="tuner-cents" class="text-xs text-ink-soft"></p></div>
+            </div>
+            <div class="meter" aria-hidden="true"><span class="meter-needle" id="tuner-needle"></span></div>
+            <div class="flex justify-between text-[11px] text-ink-soft"><span>Flat</span><span>In tune</span><span>Sharp</span></div>
+          </div>
+          <button type="button" id="mic" class="btn btn-primary w-full" aria-pressed="false">Start microphone</button>
+        </section>
+
+        <!-- Audio -->
+        <section role="tabpanel" data-panel="audio" class="space-y-4" hidden>
+          <div class="rounded-xl border border-line p-4">
+            <p class="field-label">Playing</p>
+            <p id="source-label" class="mt-1 font-semibold">Grand piano, rendered from the score</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <label class="btn cursor-pointer">
+              <input type="file" id="recording" class="sr-only" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a">
+              Use a recording…
+            </label>
+            <button type="button" id="source-piano" class="btn" hidden>Back to piano</button>
+          </div>
+          <p class="text-xs leading-relaxed text-ink-soft">A recording plays in place of the piano and the score follows it from bar 1.</p>
+        </section>
+
+        <!-- ABC editor -->
+        <section role="tabpanel" data-panel="abc" class="flex h-full flex-col gap-2" hidden>
+          <textarea id="editor" spellcheck="false" aria-label="ABC notation" class="min-h-80 flex-1 resize-none rounded-xl border border-line bg-canvas p-3 font-mono text-[13px] leading-relaxed text-ink"></textarea>
+          <p class="text-xs text-ink-soft">The sheet redraws as you type.</p>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ===== Keyboard dock: always full width under the sheet and panel ===== -->
+  <footer id="dock" class="z-20 border-t border-line bg-panel" aria-label="Playback and keyboard">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 sm:px-4">
+      <div class="flex items-center gap-2">
+        <button type="button" class="icon-btn size-11 border-accent bg-accent text-white hover:bg-accent-strong" id="play" aria-label="Play" title="Play (Space)" disabled>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path class="i-play" d="M8 5.5v13l10.5-6.5z"/><path class="i-pause hidden" d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="restart" aria-label="Back to the start" title="Back to the start" disabled>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2.4v14H6zm3.4 7L18 5.5v13z"/></svg>
+        </button>
+      </div>
+
+      <div class="order-last flex min-w-0 basis-full items-center gap-3 sm:order-none sm:basis-auto sm:flex-1">
+        <span id="clock" class="w-24 shrink-0 text-xs font-semibold tabular-nums text-ink-soft">0:00 / 0:00</span>
+        <input type="range" id="scrub" min="0" max="1000" value="0" step="1" aria-label="Position" class="min-w-0 flex-1 accent-accent" disabled>
+      </div>
+
+      <div class="ml-auto flex items-center gap-2 sm:ml-0">
+        <div class="flex items-center gap-1 rounded-full border border-line py-0.5 pr-0.5 pl-3" role="group" aria-label="Tempo">
+          <span class="text-xs font-semibold text-ink-soft">Tempo</span>
+          <button type="button" class="grid size-7 place-items-center rounded-full text-accent hover:bg-accent-soft" id="tempo-down" aria-label="Slower">
+            <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>
+          </button>
+          <output id="tempo-val" class="min-w-16 text-center text-sm font-bold tabular-nums" title="Playback speed">♩ = 100%</output>
+          <button type="button" class="grid size-7 place-items-center rounded-full text-accent hover:bg-accent-soft" id="tempo-up" aria-label="Faster">
+            <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>
+          </button>
+        </div>
+        <button type="button" class="icon-btn" popovertarget="menu-keys" aria-label="Keyboard display options" title="Keyboard display">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="keys-btn" aria-pressed="true" aria-controls="keyboard" aria-label="Show or hide the keyboard" title="Keyboard (K)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M8 5v8M12 5v8M16 5v8M8 13v6M12 13v6M16 13v6"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="menu-keys" popover class="menu">
+      <label class="menu-item justify-between">Falling notes <input type="checkbox" class="switch view-falling" checked></label>
+      <label class="menu-item justify-between">Note names <select class="select h-8 w-28 view-labels"><option value="white">White keys</option><option value="all">All keys</option><option value="off">Off</option></select></label>
+      <div class="md:hidden">
+        <hr>
+        <label class="menu-item justify-between">Follow playback <input type="checkbox" class="switch view-follow" checked></label>
+        <label class="menu-item justify-between">Highlight the current bar <input type="checkbox" class="switch view-band" checked></label>
+      </div>
+    </div>
+
+    <div id="keyboard">
+      <div class="relative">
+        <canvas id="falling" class="block h-24 w-full bg-canvas/60 sm:h-28" aria-hidden="true"></canvas>
+        <p class="pointer-events-none absolute bottom-1.5 left-2 flex max-w-[calc(100%-1rem)] items-baseline gap-3 overflow-hidden rounded-md bg-panel/90 px-2 py-0.5 text-xs font-bold text-danger shadow-sm empty:hidden">
+          <span id="measure-label"></span>
+          <span id="now" class="flex gap-2 font-semibold text-ink-soft" aria-live="off"></span>
+        </p>
+      </div>
+      <div class="h-24 border-t-2 border-danger/70 px-1 pb-1 sm:h-28">
+        <div class="keys" id="keys" title="Click a key to hear it"></div>
+      </div>
+    </div>
+  </footer>
+
+  <audio id="audio" preload="auto"></audio>
+</body>
+</html>

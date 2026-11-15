@@ -1,0 +1,278 @@
+// Playback: the <audio> element plays the server-rendered WAV (or the user's recording) and the playhead
+// is mapped back to Verovio's timemap to highlight notes, the current bar, the keys and the falling notes.
+
+import { el, h, setStatus, statusIs } from "./dom";
+import { activeKeyList, drawFalling, paintKeys } from "./keyboard";
+import { noteName } from "./music";
+import { audibleStaff, labelFor, mixQuery, mutedList, state } from "./state";
+import { setTarget } from "./tuner";
+
+const TEMPO_STEPS = [50, 60, 70, 75, 80, 85, 90, 95, 100, 105, 110, 120, 135, 150, 175];
+let rate = 100;
+let scrubbing = false;
+
+const fmt = (s: number): string => {
+  if (!Number.isFinite(s)) s = 0;
+  return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+};
+
+function setEnabled(on: boolean): void {
+  el.play.disabled = el.restart.disabled = el.scrub.disabled = !on;
+}
+
+export function setAudio({ keepPosition = false } = {}): void {
+  if (state.source !== "piano" || !state.id) return;
+  const resumeAt = keepPosition ? el.audio.currentTime : 0;
+  const wasPlaying = keepPosition && !el.audio.paused;
+  state.audioReady = false;
+  setEnabled(false);
+  if (!state.soundfont) return;
+  if (wasPlaying) el.audio.pause();
+  el.audio.src = `/api/scores/${state.id}/audio.wav${mixQuery()}`;
+  setStatus(mutedList().length ? "Re-rendering the piano without the muted parts…" : "Preparing the piano…", "busy");
+  el.audio.load();
+  state.pending = { resumeAt, wasPlaying };
+}
+
+export function initPlayer(): void {
+  el.audio.preservesPitch = true;
+  el.audio.addEventListener("canplay", () => {
+    if (state.audioReady) return;
+    state.audioReady = true;
+    setEnabled(true);
+    el.audio.playbackRate = rate / 100;
+    if (statusIs("busy") && /^(Preparing|Re-rendering|Loading)/.test(el.status.textContent ?? "")) setStatus("");
+    const p = state.pending;
+    state.pending = null;
+    if (p?.resumeAt) el.audio.currentTime = Math.min(p.resumeAt, el.audio.duration || p.resumeAt);
+    tick(true);
+    if (p?.wasPlaying) play();
+  });
+  el.audio.addEventListener("error", async () => {
+    if (!el.audio.src) return;
+    if (state.source !== "piano") {
+      setStatus("This browser can't play that recording. Try WAV or MP3.", "error");
+      return;
+    }
+    const res = await fetch(el.audio.src).catch(() => null);
+    let msg = "Couldn't load the piano audio.";
+    if (res && !res.ok) {
+      try {
+        msg = ((await res.json()) as { detail: string }).detail;
+      } catch {
+        /* keep the default */
+      }
+    }
+    setStatus(msg, "error");
+  });
+  el.audio.addEventListener("ended", () => showPlaying(false));
+
+  el.play.addEventListener("click", () => (el.audio.paused ? play() : pause()));
+  el.restart.addEventListener("click", () => {
+    pause();
+    el.audio.currentTime = 0;
+    tick(true);
+    el.desk.scrollTo({ top: 0 });
+  });
+  el.scrub.addEventListener("input", () => {
+    scrubbing = true;
+    if (el.audio.duration) el.audio.currentTime = (Number(el.scrub.value) / 1000) * el.audio.duration;
+    tick(true);
+  });
+  el.scrub.addEventListener("change", () => (scrubbing = false));
+  el.tempoDown.addEventListener("click", () => stepTempo(-1));
+  el.tempoUp.addEventListener("click", () => stepTempo(1));
+  showTempo();
+
+  el.recording.addEventListener("change", () => {
+    const f = el.recording.files?.[0];
+    el.recording.value = "";
+    if (!f) return;
+    pause();
+    if (state.recordingUrl) URL.revokeObjectURL(state.recordingUrl);
+    state.recordingUrl = URL.createObjectURL(f);
+    state.source = "file";
+    state.audioReady = false;
+    setEnabled(false);
+    el.audio.src = state.recordingUrl;
+    el.audio.load();
+    setStatus(`Loading ${f.name}…`, "busy");
+    el.sourceLabel.textContent = `Your recording: ${f.name}`;
+    el.sourcePiano.hidden = false;
+  });
+  el.sourcePiano.addEventListener("click", () => usePiano());
+  addEventListener("resize", () => drawFalling(el.audio.currentTime * 1000, audibleStaff));
+}
+
+export function usePiano(reload = true): void {
+  pause();
+  state.source = "piano";
+  el.sourceLabel.textContent = "Grand piano, rendered from the score";
+  el.sourcePiano.hidden = true;
+  if (reload && state.id) setAudio();
+}
+
+function showPlaying(on: boolean): void {
+  el.play.setAttribute("aria-label", on ? "Pause" : "Play");
+  el.play.title = on ? "Pause (Space)" : "Play (Space)";
+  el.play.querySelector(".i-play")?.classList.toggle("hidden", on);
+  el.play.querySelector(".i-pause")?.classList.toggle("hidden", !on);
+}
+
+export function play(): void {
+  if (!state.audioReady) return;
+  void el.audio.play();
+  showPlaying(true);
+  requestAnimationFrame(loop);
+}
+
+export function pause(): void {
+  el.audio.pause();
+  showPlaying(false);
+}
+
+export const togglePlay = (): void => (el.audio.paused ? play() : pause());
+
+export function seekBy(seconds: number): void {
+  if (!state.audioReady) return;
+  el.audio.currentTime = Math.max(0, el.audio.currentTime + seconds);
+  tick(true);
+}
+
+export function seekTo(ms: number): void {
+  if (!state.audioReady) return;
+  el.audio.currentTime = ms / 1000 + 0.001;
+  tick(true);
+}
+
+function loop(): void {
+  tick();
+  if (!el.audio.paused) requestAnimationFrame(loop);
+}
+
+// ---------- tempo ----------
+
+function stepTempo(dir: number): void {
+  const i = TEMPO_STEPS.indexOf(rate);
+  rate = TEMPO_STEPS[Math.max(0, Math.min(TEMPO_STEPS.length - 1, (i < 0 ? 8 : i) + dir))] ?? 100;
+  el.audio.playbackRate = rate / 100;
+  showTempo();
+}
+
+export function showTempo(): void {
+  const bpm = state.info?.bpm;
+  el.tempoVal.value = bpm ? `♩ = ${Math.round((bpm * rate) / 100)}` : `${rate}%`;
+  el.tempoVal.title = `${rate}% of the written tempo`;
+  el.tempoDown.disabled = rate <= TEMPO_STEPS[0]!;
+  el.tempoUp.disabled = rate >= TEMPO_STEPS[TEMPO_STEPS.length - 1]!;
+}
+
+// ---------- playhead ----------
+
+/** Index of the last timemap entry at or before t (ms). */
+function entryAt(t: number): number {
+  const tm = state.timemap;
+  let lo = 0;
+  let hi = tm.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (tm[mid]!.tstamp <= t) {
+      ans = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return ans;
+}
+
+const COLOUR_CLASSES = ["playing", "c1", "c2", "c3", "c4", "cp"];
+
+export function tick(force = false): void {
+  const t = el.audio.currentTime * 1000;
+  const dur = el.audio.duration || 0;
+  el.clock.textContent = `${fmt(el.audio.currentTime)} / ${fmt(dur)}`;
+  if (!scrubbing && dur) el.scrub.value = String(Math.round((el.audio.currentTime / dur) * 1000));
+  drawFalling(t, audibleStaff);
+
+  const idx = entryAt(t);
+  if (idx === state.activeIdx && !force) return;
+  const incremental = idx > state.activeIdx && !force;
+  const next = incremental ? new Set(state.active) : new Set<string>();
+  let measure = incremental ? state.currentMeasure : null;
+  for (let i = incremental ? state.activeIdx + 1 : 0; i <= idx; i++) {
+    const e = state.timemap[i]!;
+    for (const id of e.off ?? []) next.delete(id);
+    for (const id of e.on ?? []) if (audibleStaff(state.noteStaff[id] ?? 1)) next.add(id);
+    if (e.measureOn) measure = e.measureOn;
+  }
+  for (const id of state.active) if (!next.has(id)) state.nodes.get(id)?.classList.remove(...COLOUR_CLASSES);
+  for (const id of next) {
+    const node = state.nodes.get(id);
+    if (!node) continue;
+    node.classList.add("playing");
+    const c = state.colour[state.noteStaff[id] ?? 1];
+    if (c) node.classList.add(c);
+  }
+  state.active = next;
+  state.activeIdx = idx;
+  paintKeys(activeKeyList());
+  showNowPlaying();
+  if (measure !== state.currentMeasure || force) {
+    state.currentMeasure = measure;
+    showMeasure(measure);
+  }
+}
+
+export function showNowPlaying(): void {
+  const items = [...state.active]
+    .map((id) => ({ staff: state.noteStaff[id] ?? 1, pitch: state.pitches[id] ?? -1 }))
+    .filter((x) => x.pitch >= 0)
+    .sort((a, b) => a.staff - b.staff || b.pitch - a.pitch);
+  el.now.replaceChildren(...items.slice(0, 8).map((x) => h("span", {}, labelFor(x.staff, true) + noteName(x.pitch))));
+  const want = el.tunerStaff.value;
+  const pool = want === "auto" ? items : items.filter((x) => String(x.staff) === want);
+  if (pool.length) setTarget(pool.reduce((a, b) => (a.pitch > b.pitch ? a : b)).pitch);
+}
+
+// ---------- current bar ----------
+
+let band: HTMLDivElement | null = null;
+
+export function showMeasure(id: string | null): void {
+  const n = id ? state.measureNo.get(id) : undefined;
+  el.measureLabel.textContent = n ? `Measure ${n}` : "";
+  const node = id ? state.nodes.get(id) : undefined;
+  const page = node?.closest<HTMLElement>(".page");
+  if (!node || !page || !el.band.checked) {
+    band?.remove();
+    band = null;
+    return;
+  }
+  band ??= h("div", { class: "measure-band" });
+  if (band.parentElement !== page) page.prepend(band);
+  // The staff lines of every staff in the bar: the measure's own box, which skips lyrics and dynamics.
+  const staves = node.querySelectorAll<SVGGElement>(":scope > g.staff");
+  const boxes = [...(staves.length ? staves : [node])].map((s) => s.getBoundingClientRect());
+  const p = page.getBoundingClientRect();
+  const left = Math.min(...boxes.map((b) => b.left));
+  const right = Math.max(...boxes.map((b) => b.right));
+  const top = Math.min(...boxes.map((b) => b.top));
+  const bottom = Math.max(...boxes.map((b) => b.bottom));
+  Object.assign(band.style, {
+    left: `${left - p.left - 2}px`,
+    top: `${top - p.top - 4}px`,
+    width: `${right - left + 4}px`,
+    height: `${bottom - top + 8}px`,
+  });
+  follow(node);
+}
+
+function follow(node: Element): void {
+  if (!el.follow.checked || el.audio.paused) return;
+  const r = node.getBoundingClientRect();
+  const d = el.desk.getBoundingClientRect();
+  if (r.top < d.top + 24 || r.bottom > d.bottom - 24) {
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.desk.scrollBy({ top: r.top - d.top - 64, behavior: reduce ? "auto" : "smooth" });
+  }
+}

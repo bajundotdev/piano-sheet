@@ -11,11 +11,10 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi import Path as Path_
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import abc, analysis, engrave, omr, synth
-from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT
+from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 app = FastAPI(title="Sheet Piano", version="1.0.0")
 SCORES_DIR.mkdir(parents=True, exist_ok=True)
@@ -326,12 +325,18 @@ def scan(score_id: str) -> FileResponse:
 
 
 @app.middleware("http")
-async def revalidate_ui(request, call_next):
-    # The UI is a few small files: make browsers revalidate (ETag) so rebuilds show up immediately.
+async def cache_ui(request, call_next):
+    # Vite puts a content hash in every /assets/ file name, so those never change: cache them for a year.
+    # index.html and the rest revalidate (ETag) so a rebuilt UI shows up on the next load.
     response = await call_next(request)
-    if not request.url.path.startswith("/api/"):
+    path = request.url.path
+    if path.startswith("/assets/") and response.status_code == 200:
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif not path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "no-cache")
     return response
 
 
-app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="ui")
+# Low-priority routes: API paths above always win. check_dir=False lets the API (and its tests) run
+# before the UI has been built.
+app.frontend("/", directory=WEB_DIR, check_dir=False)

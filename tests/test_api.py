@@ -64,12 +64,33 @@ def test_sample_paths_cannot_escape_the_samples_folder(client, name):
     assert "id" not in r.text
 
 
+needs_ui = pytest.mark.skipif(not (main.WEB_DIR / "index.html").is_file(), reason="UI not built (cd web && npm run build)")
+
+
+@needs_ui
 def test_ui_is_served_and_revalidated(client):
     r = client.get("/")
     assert r.status_code == 200
     assert "<title>Sheet Piano</title>" in r.text
     assert r.headers["cache-control"] == "no-cache"
     assert "no-cache" not in client.get("/api/health").headers.get("cache-control", "")
+
+
+@needs_ui
+def test_hashed_assets_are_cached_for_a_year(client):
+    import re
+
+    asset = re.search(r'/assets/[\w.-]+\.js', client.get("/").text)
+    assert asset, "index.html links its bundle"
+    r = client.get(asset.group(0))
+    assert r.status_code == 200
+    assert "immutable" in r.headers["cache-control"]
+
+
+def test_api_404_is_json_not_the_ui(client):
+    r = client.get("/api/nope")
+    assert r.status_code == 404
+    assert r.headers["content-type"].startswith("application/json")
 
 
 # ---------- creating and editing ----------

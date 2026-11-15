@@ -1,0 +1,390 @@
+// Opening, engraving and arranging a score: render, parts mixer, clefs, key, info and exports.
+
+import { api } from "./api";
+import { playNotes } from "./audition";
+import { el, h, setStatus, statusIs } from "./dom";
+import { activeKeyList, markRange, paintKeys } from "./keyboard";
+import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "./music";
+import { pause, seekTo, setAudio, showNowPlaying, showTempo, tick, usePiano } from "./player";
+import {
+  assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, mixQuery, mutedList, state,
+} from "./state";
+import { setTarget } from "./tuner";
+import type { Rendered, ScoreInfo, ScoreMeta } from "./types";
+
+const debounce = <A extends unknown[]>(fn: (...a: A) => void, ms: number) => {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  return (...a: A) => {
+    clearTimeout(t);
+    t = setTimeout(() => fn(...a), ms);
+  };
+};
+
+// ---------- opening ----------
+
+export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {}): Promise<void> {
+  pause();
+  state.id = meta.id;
+  state.meta = meta;
+  state.info = null;
+  state.muted = new Set();
+  state.solo = null;
+  state.clefs = {};
+  el.clefLayout.value = "";
+  if (!keepTranspose) {
+    state.transpose = 0;
+    showTranspose();
+  }
+  if (state.source !== "piano") usePiano(false);
+  history.replaceState(null, "", `#${meta.id}`);
+  el.title.textContent = meta.name;
+  document.title = `${meta.name} · Sheet Piano`;
+  el.facts.textContent = meta.origin === "omr" ? "Read from a scan with homr. Check it against the original." : "";
+  el.tabAbc.hidden = meta.format !== "abc";
+  if (meta.format === "abc") el.editor.value = (await api<{ text: string }>(`/api/scores/${meta.id}/text`)).text;
+  el.exportBtn.disabled = false;
+  await render({ newScore: true });
+  void loadInfo();
+}
+
+export async function loadInfo(): Promise<void> {
+  const id = state.id;
+  if (!id || !state.meta) return;
+  const info = await api<ScoreInfo>(`/api/scores/${id}/info`).catch((): ScoreInfo => ({}));
+  if (id !== state.id) return;
+  state.info = info;
+  if (info.title && state.meta.origin === "omr") el.title.textContent = info.title;
+  const facts: string[] = [];
+  if (info.composer) facts.push(info.composer);
+  if (info.key) facts.push(keyAfterTranspose(info.key, state.transpose));
+  if (info.time) facts.push(info.time);
+  if (info.measures) facts.push(`${info.measures} bars`);
+  if (state.meta.origin === "omr") facts.push("read from a scan");
+  el.facts.textContent = facts.join("  ·  ");
+  if (info.range) markRange(info.range.lowMidi + state.transpose, info.range.highMidi + state.transpose);
+  else markRange(null);
+  buildKeySelect();
+  showTempo();
+}
+
+// ---------- engraving ----------
+
+export async function render({ newScore = false } = {}): Promise<void> {
+  if (!state.id) return;
+  const seq = ++state.renderSeq;
+  const width = Math.max(300, el.score.clientWidth - 56);
+  const params = new URLSearchParams({
+    transpose: String(state.transpose),
+    width: String(Math.round((width * 100) / state.zoom)),
+    scale: String(state.zoom),
+  });
+  const clefs = Object.entries(state.clefs).map(([n, c]) => `${n}:${c}`).join(",");
+  if (clefs) params.set("clefs", clefs);
+  try {
+    const r = await api<Rendered>(`/api/scores/${state.id}/render?${params}`);
+    if (seq !== state.renderSeq) return;
+    el.score.replaceChildren(
+      ...r.pages.map((svg, i) => {
+        const page = h("div", { class: `page${i ? " mt-4 border-t border-dashed border-line pt-4" : ""}` });
+        page.innerHTML = svg; // Verovio's own SVG output for the user's own score (localhost tool)
+        return page;
+      }),
+    );
+    indexScore(r);
+    if (newScore) buildParts();
+    dimMutedStaves();
+    if (!statusIs("busy", "SoundFont")) setStatus("");
+    if (state.source === "piano") setAudio();
+    else tick(true);
+    state.pageCount = r.pages.length;
+    setExports();
+  } catch (e) {
+    if (seq === state.renderSeq) setStatus((e as Error).message, "error");
+  }
+}
+
+function indexScore(r: Rendered): void {
+  state.timemap = r.timemap;
+  state.pitches = r.pitches;
+  state.noteStaff = r.noteStaff;
+  state.staves = r.staves;
+  state.onTime = new Map();
+  state.offTime = new Map();
+  state.nodes = new Map();
+  state.measureNo = new Map();
+  for (const entry of r.timemap) {
+    for (const id of entry.on ?? []) if (!state.onTime.has(id)) state.onTime.set(id, entry.tstamp);
+    for (const id of entry.off ?? []) if (!state.offTime.has(id)) state.offTime.set(id, entry.tstamp);
+  }
+  for (const node of el.score.querySelectorAll<HTMLElement | SVGElement>("[data-id]")) {
+    const id = node.dataset.id;
+    if (id) state.nodes.set(id, node);
+  }
+  el.score.querySelectorAll<SVGGElement>("g.measure").forEach((m, i) => {
+    if (m.dataset.id) state.measureNo.set(m.dataset.id, Number(m.dataset.n) || i + 1);
+  });
+  state.notes = [...state.onTime]
+    .map(([id, on]) => ({ on, off: state.offTime.get(id) ?? on + 400, pitch: state.pitches[id] ?? -1, staff: state.noteStaff[id] ?? 1 }))
+    .filter((n) => n.pitch >= 0)
+    .sort((a, b) => a.on - b.on);
+  assignColours();
+  state.active.clear();
+  state.activeIdx = -1;
+  state.currentMeasure = null;
+  paintKeys([]);
+}
+
+// ---------- parts mixer ----------
+
+function buildParts(): void {
+  const staves = state.staves;
+  el.tunerStaff.replaceChildren(
+    new Option("Highest sounding note", "auto"),
+    ...staves.map((s) => new Option(labelFor(s.n), String(s.n))),
+  );
+  const many = staves.length >= 2;
+  el.partsTools.hidden = !many;
+  el.partsEmpty.hidden = many;
+  if (!many) return;
+  const voices = staves.filter((s) => !isPianoLabel(s));
+  const piano = staves.filter(isPianoLabel);
+  el.partPresets.hidden = !(voices.length && piano.length);
+  el.clefLayoutField.hidden = voices.length < 4;
+
+  el.parts.replaceChildren(
+    ...staves.map((s) => {
+      const name = labelFor(s.n);
+      const clef = h("select", { class: "select h-8 w-[6.75rem] px-2", title: "Clef" });
+      clef.setAttribute("aria-label", `Clef for ${name}`);
+      clef.append(...Object.entries(CLEF_NAMES).map(([v, t]) => new Option(t, v)));
+      clef.value = s.clef ?? "treble";
+      clef.addEventListener("change", () => {
+        state.clefs[s.n] = clef.value;
+        el.clefLayout.value = "";
+        void render();
+      });
+      const toggle = (label: string, title: string, onClick: () => void) => {
+        const b = h("button", { type: "button", class: "chip h-8 w-8 justify-center px-0 text-xs", title, textContent: label });
+        b.setAttribute("aria-label", `${title} ${name}`);
+        b.addEventListener("click", onClick);
+        return b;
+      };
+      const mute = toggle("M", "Mute", () => {
+        state.solo = null;
+        if (state.muted.has(s.n)) state.muted.delete(s.n);
+        else state.muted.add(s.n);
+        mixChanged();
+      });
+      const solo = toggle("S", "Solo", () => {
+        state.solo = state.solo === s.n ? null : s.n;
+        if (state.solo != null) el.tunerStaff.value = String(s.n);
+        mixChanged();
+      });
+      const dot = h("span", { class: "size-2.5 shrink-0 rounded-full" });
+      dot.style.background = colourVar(s.n);
+      const li = h(
+        "li",
+        { class: "flex items-center gap-2 px-3 py-2 transition-opacity" },
+        dot,
+        h("span", { class: "min-w-0 flex-1 truncate text-sm font-semibold", title: name, textContent: name.replace(/\s*\(.*\)$/, "") }),
+        clef,
+        mute,
+        solo,
+      );
+      li.dataset.n = String(s.n);
+      return li;
+    }),
+  );
+  syncPartButtons();
+}
+
+function syncPartButtons(): void {
+  for (const li of el.parts.children) {
+    const n = Number((li as HTMLElement).dataset.n);
+    const [mute, solo] = li.querySelectorAll("button");
+    mute?.setAttribute("aria-pressed", String(state.muted.has(n)));
+    solo?.setAttribute("aria-pressed", String(state.solo === n));
+    li.classList.toggle("opacity-45", !audibleStaff(n));
+  }
+  const muted = mutedList();
+  for (const b of el.partPresets.querySelectorAll<HTMLButtonElement>("button")) {
+    const want = state.staves.filter((s) =>
+      b.dataset.preset === "voices" ? isPianoLabel(s) : b.dataset.preset === "piano" ? !isPianoLabel(s) : false,
+    ).map((s) => s.n);
+    b.setAttribute("aria-pressed", String(want.length === muted.length && want.every((n) => muted.includes(n))));
+  }
+}
+
+function dimMutedStaves(): void {
+  for (const measure of el.score.querySelectorAll("g.measure")) {
+    [...measure.children]
+      .filter((c) => c.classList.contains("staff"))
+      .forEach((staff, i) => staff.classList.toggle("muted", !audibleStaff(state.staves[i]?.n ?? i + 1)));
+  }
+}
+
+const remix = debounce(() => {
+  if (state.source === "piano") setAudio({ keepPosition: true });
+  setExports();
+}, 450);
+
+function mixChanged(): void {
+  syncPartButtons();
+  dimMutedStaves();
+  tick(true);
+  remix();
+}
+
+export function initParts(): void {
+  el.partPresets.addEventListener("click", (e) => {
+    const preset = (e.target as HTMLElement).closest<HTMLElement>("[data-preset]")?.dataset.preset;
+    if (!preset) return;
+    state.solo = null;
+    state.muted = new Set(
+      state.staves
+        .filter((s) => (preset === "voices" ? isPianoLabel(s) : preset === "piano" ? !isPianoLabel(s) : false))
+        .map((s) => s.n),
+    );
+    mixChanged();
+  });
+  el.clefLayout.addEventListener("change", () => {
+    const layout = el.clefLayout.value ? el.clefLayout.value.split(",") : null;
+    state.clefs = {};
+    if (layout) state.staves.filter((s) => !isPianoLabel(s)).slice(0, 4).forEach((s, i) => (state.clefs[s.n] = layout[i] ?? "treble"));
+    for (const li of el.parts.children) {
+      const n = Number((li as HTMLElement).dataset.n);
+      const select = li.querySelector("select");
+      if (select) select.value = state.clefs[n] ?? state.staves.find((s) => s.n === n)?.clef ?? "treble";
+    }
+    void render();
+  });
+  el.tunerStaff.addEventListener("change", showNowPlaying);
+  el.score.addEventListener("click", onScoreClick);
+}
+
+// ---------- transpose and key ----------
+
+export function showTranspose(): void {
+  el.tVal.value = (state.transpose > 0 ? "+" : "") + state.transpose;
+}
+
+export function setTranspose(v: number): void {
+  state.transpose = Math.max(-12, Math.min(12, v));
+  showTranspose();
+  pause();
+  void render();
+  void loadInfo();
+}
+
+function buildKeySelect(): void {
+  const k = parseKey(state.info?.key);
+  el.keyField.hidden = !k;
+  if (!k) return;
+  const current = (k.pc + state.transpose + 120) % 12;
+  el.keyTarget.replaceChildren(
+    ...keyChoices(k).map((c) => {
+      const o = new Option(c.label, String(c.shift));
+      o.selected = c.pc === current;
+      return o;
+    }),
+  );
+}
+
+export function setZoom(z: number): void {
+  state.zoom = Math.max(24, Math.min(80, z));
+  el.zoom.value = String(state.zoom);
+  el.zoomVal.value = `${Math.round((state.zoom / 40) * 100)}%`;
+  rerender();
+}
+const rerender = debounce(() => void render(), 200);
+
+// ---------- hearing notes from the sheet ----------
+
+function onScoreClick(e: MouseEvent): void {
+  const node = (e.target as Element).closest<SVGGElement>("g.note, g.chord");
+  if (!node) return;
+  const chord = node.classList.contains("chord") ? node : node.closest<SVGGElement>("g.chord");
+  const noteIds = chord
+    ? [...chord.querySelectorAll<SVGGElement>("g.note")].map((n) => n.dataset.id ?? "")
+    : [node.dataset.id ?? ""];
+  const firstId = noteIds.find((n) => state.onTime.has(n));
+  const t = firstId ? state.onTime.get(firstId) : undefined;
+  let ids = noteIds;
+  if (e.shiftKey && t != null) {
+    ids = [...state.onTime].filter(([nid, on]) => Math.abs(on - t) < 25 && audibleStaff(state.noteStaff[nid] ?? 1)).map(([nid]) => nid);
+  }
+  const entries = ids.map((nid) => ({ pitch: state.pitches[nid] ?? -1, staff: state.noteStaff[nid] ?? 1 })).filter((x) => x.pitch >= 0);
+  const len = t != null ? ((state.offTime.get(ids[0] ?? "") ?? t + 600) - t) / 1000 : 0.8;
+  hear(entries, Math.max(0.35, Math.min(1.2, len)));
+  for (const nid of ids) {
+    const n = state.nodes.get(nid);
+    if (!n) continue;
+    n.classList.add("heard");
+    setTimeout(() => n.classList.remove("heard"), 600);
+  }
+  if (t != null) seekTo(t);
+}
+
+let flash: ReturnType<typeof setTimeout> | undefined;
+
+/** Sound notes (from the sheet or the keys), light their keys while paused, and set the tuner target. */
+export function hear(entries: { pitch: number; staff?: number }[], seconds = 0.9): void {
+  if (!entries.length) return;
+  if (!state.soundfont) {
+    setStatus("The grand piano SoundFont is still downloading.", "busy");
+    return;
+  }
+  void playNotes(entries.map((x) => x.pitch), seconds);
+  if (el.audio.paused) {
+    paintKeys(entries.map((x) => ({ pitch: x.pitch, cls: x.staff ? state.colour[x.staff] : undefined })));
+    clearTimeout(flash);
+    flash = setTimeout(() => el.audio.paused && paintKeys(activeKeyList()), seconds * 1000);
+    el.now.replaceChildren(...entries.map((x) => h("span", {}, (x.staff ? labelFor(x.staff, true) : "") + noteName(x.pitch))));
+  }
+  setTarget(entries.reduce((a, b) => (a.pitch > b.pitch ? a : b)).pitch);
+}
+
+// ---------- exports ----------
+
+export function setExports(): void {
+  if (!state.id || !state.meta) return;
+  const base = `/api/scores/${state.id}`;
+  const t = state.transpose ? ` (${state.transpose > 0 ? "+" : ""}${state.transpose})` : "";
+  const mix = mutedList().length ? ", without muted parts" : "";
+  const item = (href: string, label: string, hint: string) =>
+    h("a", { class: "menu-item flex-col items-start gap-0", href, download: "" }, h("span", { class: "font-semibold" }, label), h("span", { class: "text-xs text-ink-soft" }, hint));
+  const svg = h(
+    "button",
+    { type: "button", class: "menu-item flex-col items-start gap-0" },
+    h("span", { class: "font-semibold" }, "Sheet as SVG"),
+    h("span", { class: "text-xs text-ink-soft" }, state.pageCount > 1 ? `${state.pageCount} pages` : "Vector image of the engraving"),
+  );
+  svg.addEventListener("click", downloadSvgs);
+  const items: Node[] = [
+    item(`${base}/audio.wav${mixQuery({ download: "true" })}`, "Grand piano audio", `WAV${t}${mix}`),
+    item(`${base}/score.mid${mixQuery()}`, "MIDI", `For a DAW or vocal tuning${t}${mix}`),
+    item(`${base}/score.musicxml${state.transpose ? `?transpose=${state.transpose}` : ""}`, "MusicXML", `Opens in MuseScore${t}`),
+    svg,
+  ];
+  if (state.meta.scan) {
+    const a = h("a", { class: "menu-item", href: `${base}/scan`, target: "_blank", rel: "noopener" }, "Original scan");
+    items.push(h("hr"), a);
+  }
+  el.exportList.replaceChildren(...items);
+}
+
+function downloadSvgs(): void {
+  const name = state.meta?.name ?? "score";
+  el.score.querySelectorAll(".page svg").forEach((svg, i, all) => {
+    const clone = svg.cloneNode(true) as SVGElement;
+    clone.querySelectorAll(".playing, .heard, .muted").forEach((n) => n.classList.remove("playing", "heard", "muted"));
+    const a = h("a", {
+      href: URL.createObjectURL(new Blob([clone.outerHTML], { type: "image/svg+xml" })),
+      download: `${name}${all.length > 1 ? `_page_${i + 1}` : ""}.svg`,
+    });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+}
+
+export { debounce };

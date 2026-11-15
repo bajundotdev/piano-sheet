@@ -1,0 +1,63 @@
+// Shapes of the FastAPI responses (see app/main.py and app/engrave.py).
+
+export interface Health {
+  ok: boolean;
+  soundfont: { ready: boolean; file: string };
+  omr: boolean;
+  formats: string[];
+  clefs: string[];
+}
+
+export interface Sample {
+  file: string;
+  name: string;
+  format: string;
+}
+
+export interface ScoreMeta {
+  id: string;
+  name: string;
+  format: string;
+  origin: "sample" | "upload" | "editor" | "omr";
+  source: string;
+  scan?: string;
+}
+
+export interface ScoreInfo {
+  title?: string | null;
+  composer?: string | null;
+  parts?: number;
+  key?: string | null;
+  time?: string | null;
+  measures?: number;
+  range?: { low: string; high: string; lowMidi: number; highMidi: number };
+  bpm?: number | null;
+  error?: string;
+}
+
+export interface TimemapEntry {
+  tstamp: number;
+  qstamp?: number;
+  on?: string[];
+  off?: string[];
+  measureOn?: string;
+  tempo?: number;
+}
+
+export interface Staff {
+  n: number;
+  label: string | null;
+  clef: string | null;
+}
+
+export interface Rendered {
+  pages: string[];
+  timemap: TimemapEntry[];
+  pitches: Record<string, number>;
+  staves: Staff[];
+  noteStaff: Record<string, number>;
+  durationMs: number;
+}
+
+/** Colour class for a staff: c1..c4 for voices or hands, cp for piano under a choir. */
+export type PartColour = "c1" | "c2" | "c3" | "c4" | "cp";

@@ -4,6 +4,8 @@ from pathlib import Path
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 SCORES_DIR = DATA_DIR / "scores"
 SAMPLES_DIR = Path(os.environ.get("SAMPLES_DIR", Path(__file__).resolve().parent.parent / "samples"))
+# The built UI (web/ → `npm run build` → web/dist); the Docker image builds it in a node stage.
+WEB_DIR = Path(os.environ.get("WEB_DIR", Path(__file__).resolve().parent.parent / "web" / "dist"))
 SOUNDFONT_DIR = Path(os.environ.get("SOUNDFONT_DIR", "/soundfonts"))
 SOUNDFONT = Path(os.environ.get("SOUNDFONT", SOUNDFONT_DIR / "SalamanderGrandPiano.sf2"))
 SOUNDFONT_URL = os.environ.get(

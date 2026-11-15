@@ -6,3 +6,5 @@ work
 *.pyc
 .DS_Store
 .pytest_cache
+web/node_modules
+web/dist

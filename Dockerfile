@@ -1,6 +1,14 @@
 # syntax=docker/dockerfile:1.7
 FROM ghcr.io/astral-sh/uv:0.11.14 AS uv
 
+# The UI: TypeScript + Tailwind, type-checked and bundled by Vite into web/dist.
+FROM node:24-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY web ./
+RUN npm run build
+
 FROM python:3.12-slim-trixie AS runtime
 
 # FluidSynth renders MIDI -> WAV offline with the grand piano SoundFont.
@@ -27,6 +35,7 @@ RUN if [ "$WITH_OMR" = "1" ]; then homr --init; fi
 
 COPY app ./app
 COPY samples ./samples
+COPY --from=web /web/dist ./web/dist
 
 RUN useradd --create-home --uid 1000 piano && mkdir -p /data /soundfonts && chown -R piano /data /soundfonts
 USER piano

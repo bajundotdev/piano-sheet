@@ -1,0 +1,50 @@
+// Single Salamander notes rendered once by the server (/api/note/{pitch}.wav) and played with Web Audio,
+// so clicking a note or a key sounds like playback.
+
+let ctx: AudioContext | null = null;
+const buffers = new Map<number, Promise<AudioBuffer>>();
+
+export function audioCtx(): AudioContext {
+  ctx ??= new AudioContext();
+  if (ctx.state === "suspended") void ctx.resume();
+  return ctx;
+}
+
+function noteBuffer(pitch: number): Promise<AudioBuffer> {
+  let b = buffers.get(pitch);
+  if (!b) {
+    b = fetch(`/api/note/${pitch}.wav`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`note ${pitch}`);
+        return r.arrayBuffer();
+      })
+      .then((data) => audioCtx().decodeAudioData(data))
+      .catch((e: unknown) => {
+        buffers.delete(pitch);
+        throw e;
+      });
+    buffers.set(pitch, b);
+  }
+  return b;
+}
+
+/** Play several notes together for `seconds`, with a short release. */
+export async function playNotes(pitches: number[], seconds = 0.9): Promise<void> {
+  if (!pitches.length) return;
+  const ac = audioCtx();
+  const loaded = await Promise.all(pitches.map((p) => noteBuffer(p).catch(() => null)));
+  const t = ac.currentTime + 0.01;
+  const level = Math.min(0.9, 1.6 / Math.sqrt(pitches.length + 1));
+  for (const buf of loaded) {
+    if (!buf) continue;
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(level, t);
+    g.gain.setValueAtTime(level, t + seconds);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + seconds + 0.35);
+    src.connect(g).connect(ac.destination);
+    src.start(t);
+    src.stop(t + seconds + 0.4);
+  }
+}
