@@ -1,0 +1,242 @@
+"""HTTP API, end to end through FastAPI's TestClient."""
+
+import io
+
+import mido
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main, synth
+from conftest import SATB
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(main.app) as c:
+        yield c
+
+
+@pytest.fixture
+def satb_id(client) -> str:
+    r = client.post("/api/scores/text", json={"text": SATB, "format": "abc", "name": "Chorale"})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def midi_of(response) -> mido.MidiFile:
+    return mido.MidiFile(file=io.BytesIO(response.content))
+
+
+# ---------- health, samples, UI ----------
+
+
+def test_health(client):
+    body = client.get("/api/health").json()
+    assert body["ok"] is True
+    assert set(body["clefs"]) >= {"treble", "alto", "tenor", "bass", "treble8vb"}
+    assert ".abc" in body["formats"] and ".pdf" in body["formats"]
+
+
+def test_samples_use_the_abc_title(client):
+    names = {s["file"]: s["name"] for s in client.get("/api/samples").json()}
+    assert len(names) == 6
+    assert names["minuet-in-g.abc"] == "Minuet in G"
+
+
+def test_open_every_sample_and_render_it(client):
+    for s in client.get("/api/samples").json():
+        meta = client.post(f"/api/samples/{s['file']}").json()
+        assert meta["origin"] == "sample"
+        r = client.get(f"/api/scores/{meta['id']}/render")
+        assert r.status_code == 200, (s["file"], r.text)
+        assert r.json()["pitches"], s["file"]
+
+
+def test_unknown_sample_is_404(client):
+    assert client.post("/api/samples/nope.abc").status_code == 404
+
+
+@pytest.mark.parametrize("name", ["..%2Fpyproject.toml", "..%2F..%2Fetc%2Fpasswd", "%2E%2E%2Fcompose.yaml"])
+def test_sample_paths_cannot_escape_the_samples_folder(client, name):
+    # The decoded "/" means the route no longer matches (static files answer 405); either way nothing is read.
+    r = client.post(f"/api/samples/{name}")
+    assert r.status_code in (404, 405)
+    assert "id" not in r.text
+
+
+def test_ui_is_served_and_revalidated(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "<title>Sheet Piano</title>" in r.text
+    assert r.headers["cache-control"] == "no-cache"
+    assert "no-cache" not in client.get("/api/health").headers.get("cache-control", "")
+
+
+# ---------- creating and editing ----------
+
+
+def test_get_score_and_its_text(client, satb_id):
+    assert client.get(f"/api/scores/{satb_id}").json()["name"] == "Chorale"
+    body = client.get(f"/api/scores/{satb_id}/text").json()
+    assert body == {"text": SATB, "format": "abc"}
+
+
+@pytest.mark.parametrize("score_id", ["0" * 32, "not-an-id", "../../etc"])
+def test_unknown_score_is_404(client, score_id):
+    assert client.get(f"/api/scores/{score_id}/render").status_code == 404
+
+
+def test_upload_notation(client):
+    r = client.post("/api/scores/upload", files={"file": ("my tune.abc", b"X:1\nT:Up\nK:C\nCDEF|]\n", "text/plain")})
+    assert r.status_code == 200
+    meta = r.json()
+    assert (meta["name"], meta["format"], meta["origin"]) == ("my tune", "abc", "upload")
+    assert client.get(f"/api/scores/{meta['id']}/render").status_code == 200
+
+
+def test_upload_rejects_unknown_types(client):
+    r = client.post("/api/scores/upload", files={"file": ("song.docx", b"PK", "application/octet-stream")})
+    assert r.status_code == 415
+
+
+def test_upload_rejects_large_files(client, monkeypatch):
+    monkeypatch.setattr(main, "MAX_UPLOAD_MB", 0)
+    r = client.post("/api/scores/upload", files={"file": ("big.abc", b"X:1\nK:C\nC|]\n", "text/plain")})
+    assert r.status_code == 413
+
+
+def test_text_that_is_not_music_is_422(client):
+    r = client.post("/api/scores/text", json={"text": "hello there", "format": "musicxml"})
+    sid = r.json()["id"]
+    r = client.get(f"/api/scores/{sid}/render")
+    assert r.status_code == 422
+    assert "No notes found" in r.json()["detail"]
+
+
+def test_editing_the_text_redraws_and_clears_cached_audio(client, satb_id):
+    before = client.get(f"/api/scores/{satb_id}/render").json()
+    client.get(f"/api/scores/{satb_id}/score.mid")
+    longer = SATB.replace("c4 |]", "c4 | c4 |]").replace("G4 |]", "G4 | G4 |]").replace("[CEG]4 |]", "[CEG]4 | [CEG]4 |]").replace("C,4 |]", "C,4 | C,4 |]")
+    r = client.put(f"/api/scores/{satb_id}/text", json={"text": longer, "format": "abc", "name": ""})
+    assert r.status_code == 200
+    assert r.json()["name"] == "Chorale", "a blank name keeps the old one"
+    after = client.get(f"/api/scores/{satb_id}/render").json()
+    assert after["durationMs"] > before["durationMs"]
+    assert midi_of(client.get(f"/api/scores/{satb_id}/score.mid")).length > 0
+    assert len(midi_of(client.get(f"/api/scores/{satb_id}/score.mid")).tracks[1]) > 0
+
+
+def test_bad_abc_is_a_readable_422_not_a_crash(client):
+    sid = client.post("/api/scores/text", json={"text": "X:1\nK:C\nV:1\nC D|]\nV:2\n((((\n", "format": "abc"}).json()["id"]
+    r = client.get(f"/api/scores/{sid}/render")
+    assert r.status_code in (200, 422)
+
+
+# ---------- render options ----------
+
+
+def test_render_returns_staves_with_part_names(client, satb_id):
+    body = client.get(f"/api/scores/{satb_id}/render").json()
+    assert [s["label"] for s in body["staves"]][:2] == ["Soprano", "Alto"]
+    assert [s["clef"] for s in body["staves"]] == ["treble", "alto", "treble", "bass"]
+
+
+def test_render_with_clefs(client, satb_id):
+    body = client.get(f"/api/scores/{satb_id}/render", params={"clefs": "1:soprano,2:tenor"}).json()
+    assert [s["clef"] for s in body["staves"]][:2] == ["soprano", "tenor"]
+
+
+@pytest.mark.parametrize("clefs", ["1:kazoo", "x:alto", "alto"])
+def test_render_rejects_bad_clefs(client, satb_id, clefs):
+    assert client.get(f"/api/scores/{satb_id}/render", params={"clefs": clefs}).status_code == 422
+
+
+@pytest.mark.parametrize("params", [{"transpose": 25}, {"transpose": -25}, {"scale": 5}, {"width": 100}])
+def test_render_rejects_out_of_range_options(client, satb_id, params):
+    assert client.get(f"/api/scores/{satb_id}/render", params=params).status_code == 422
+
+
+def test_info(client, satb_id):
+    info = client.get(f"/api/scores/{satb_id}/info").json()
+    assert info["title"] == "Test Chorale"
+    assert info["composer"] == "Tester"
+    assert info["parts"] == 4
+    assert info["time"] == "4/4"
+    assert info["bpm"] == 90
+    assert info["measures"] == 2
+
+
+# ---------- MIDI, MusicXML, audio ----------
+
+
+def test_midi_download(client, satb_id):
+    r = client.get(f"/api/scores/{satb_id}/score.mid")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "audio/midi"
+    assert 'filename="Chorale.mid"' in r.headers["content-disposition"]
+    assert len(midi_of(r).tracks) == 5
+
+
+def test_midi_mute(client, satb_id):
+    mid = midi_of(client.get(f"/api/scores/{satb_id}/score.mid", params={"mute": "3,4"}))
+    sounding = [any(m.type == "note_on" and m.velocity for m in t) for t in mid.tracks]
+    assert sounding == [False, True, True, False, False]
+
+
+def test_midi_mute_must_be_numbers(client, satb_id):
+    assert client.get(f"/api/scores/{satb_id}/score.mid", params={"mute": "bass"}).status_code == 422
+
+
+def test_mixes_are_cached_separately(client, satb_id):
+    client.get(f"/api/scores/{satb_id}/score.mid", params={"mute": "1"})
+    client.get(f"/api/scores/{satb_id}/score.mid", params={"transpose": 2})
+    files = {p.name for p in (main.SCORES_DIR / satb_id).glob("cache_*.mid")}
+    assert {"cache_t0_m1.mid", "cache_t2.mid"} <= files
+
+
+def test_musicxml_export_of_abc(client, satb_id):
+    r = client.get(f"/api/scores/{satb_id}/score.musicxml", params={"transpose": -2})
+    assert r.status_code == 200
+    assert b"<score-partwise" in r.content
+    assert b"<part-name>Soprano</part-name>" in r.content
+
+
+def test_scan_of_a_non_scan_is_404(client, satb_id):
+    assert client.get(f"/api/scores/{satb_id}/scan").status_code == 404
+
+
+def test_audio_without_a_soundfont_is_503(client, satb_id, monkeypatch, tmp_path):
+    monkeypatch.setattr(synth, "SOUNDFONT", tmp_path / "missing.sf2")
+    r = client.get(f"/api/scores/{satb_id}/audio.wav")
+    assert r.status_code == 503
+    assert "SoundFont" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("pitch", [20, 109])
+def test_note_outside_the_piano_is_422(client, pitch):
+    assert client.get(f"/api/note/{pitch}.wav").status_code == 422
+
+
+@pytest.mark.synth
+def test_audio_render(client, satb_id):
+    r = client.get(f"/api/scores/{satb_id}/audio.wav")
+    assert r.status_code == 200
+    assert r.content[:4] == b"RIFF" and r.content[8:12] == b"WAVE"
+    assert len(r.content) > 44_100  # more than a quarter second of 16-bit stereo
+
+
+@pytest.mark.synth
+def test_muted_audio_is_a_separate_render(client, satb_id):
+    full = client.get(f"/api/scores/{satb_id}/audio.wav").content
+    voices = client.get(f"/api/scores/{satb_id}/audio.wav", params={"mute": "3,4", "download": "true"})
+    assert voices.status_code == 200
+    assert "Chorale%20%28grand%20piano%29.wav" in voices.headers["content-disposition"]
+    assert voices.content != full
+
+
+@pytest.mark.synth
+def test_note_audition(client):
+    r = client.get("/api/note/60.wav")
+    assert r.status_code == 200
+    assert r.content[:4] == b"RIFF"
+    assert "immutable" in r.headers["cache-control"]

@@ -15,7 +15,8 @@ def describe(path: Path) -> dict:
     # music21 fills blank metadata with placeholders ("Music21", "Music21 Fragment").
     clean = lambda v: None if not v or str(v).startswith("Music21") else str(v)  # noqa: E731
     info: dict = {
-        "title": clean(md.title if md else None),
+        # bestTitle: MusicXML often carries only a movement-title, which music21 doesn't put in .title.
+        "title": clean(md.bestTitle if md else None),
         "composer": clean(md.composer if md else None),
         "parts": len(score.parts) if hasattr(score, "parts") else 1,
     }

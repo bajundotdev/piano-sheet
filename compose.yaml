@@ -4,6 +4,7 @@ x-image: &image
   image: sheet-piano:latest
   build:
     context: .
+    target: runtime
     args:
       WITH_OMR: ${WITH_OMR:-1}
 
@@ -32,6 +33,18 @@ services:
       - scores:/data
       - ./work:/work
     restart: unless-stopped
+
+  # Test suite: docker compose --profile test run --rm test
+  test:
+    image: sheet-piano:test
+    build:
+      context: .
+      target: test
+      args:
+        WITH_OMR: ${WITH_OMR:-1}
+    profiles: ["test"]
+    volumes:
+      - ./soundfonts:/soundfonts:ro
 
 volumes:
   scores:

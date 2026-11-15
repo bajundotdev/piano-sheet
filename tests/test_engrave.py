@@ -1,0 +1,168 @@
+"""Verovio engraving, clef rewrites, and MIDI muting."""
+
+import io
+import xml.etree.ElementTree as ET
+
+import mido
+import pytest
+
+from app import engrave
+from conftest import SAMPLES
+
+ODE = SAMPLES / "ode-to-joy.abc"  # 2-voice ABC, but Verovio reads single-voice ABC directly too
+
+
+def note_ons(track) -> list[mido.Message]:
+    return [m for m in track if m.type == "note_on" and m.velocity > 0]
+
+
+# ---------- engrave ----------
+
+
+@pytest.fixture(scope="module")
+def satb_render(tmp_path_factory):
+    from app import abc
+
+    from conftest import SATB
+
+    d = tmp_path_factory.mktemp("satb")
+    (d / "satb.abc").write_text(SATB)
+    xml = abc.to_musicxml(d / "satb.abc", d / "satb.musicxml")
+    return xml, engrave.engrave(xml)
+
+
+def test_engrave_returns_svg_timemap_and_pitches(satb_render):
+    _, r = satb_render
+    assert r["pages"] and all(p.lstrip().startswith("<svg") for p in r["pages"])
+    assert r["durationMs"] > 0
+    on = {i for entry in r["timemap"] for i in entry.get("on", [])}
+    assert on, "timemap has no note-ons"
+    assert on <= set(r["pitches"]), "every sounding note has a MIDI pitch"
+    assert set(r["pitches"]) <= set(r["noteStaff"]), "every note is tied to a staff"
+    assert all(21 <= p <= 108 for p in r["pitches"].values())
+
+
+def test_engrave_reports_staves_with_labels_and_clefs(satb_render):
+    _, r = satb_render
+    assert [s["n"] for s in r["staves"]] == [1, 2, 3, 4]
+    assert [s["clef"] for s in r["staves"]] == ["treble", "alto", "treble", "bass"]
+    assert r["staves"][0]["label"] == "Soprano"
+    assert r["staves"][1]["label"] == "Alto"
+
+
+def test_note_ids_in_svg_match_the_timemap(satb_render):
+    _, r = satb_render
+    svg = "".join(r["pages"])
+    first = r["timemap"][0]["on"][0]
+    assert f'data-id="{first}"' in svg
+
+
+def test_clef_change_keeps_pitches_and_timing(satb_render):
+    # Verovio gives MusicXML notes fresh ids on every load, so compare values, not ids.
+    xml, plain = satb_render
+    changed = engrave.engrave(xml, clefs={1: "soprano", 4: "baritone"})
+    assert [s["clef"] for s in changed["staves"]] == ["soprano", "alto", "treble", "baritone"]
+    assert sorted(changed["pitches"].values()) == sorted(plain["pitches"].values())
+    assert changed["durationMs"] == plain["durationMs"]
+
+
+def test_clef_change_keeps_svg_timemap_and_pitch_ids_in_step(satb_render):
+    xml, _ = satb_render
+    changed = engrave.engrave(xml, clefs={2: "tenor"})
+    svg = "".join(changed["pages"])
+    on = {i for entry in changed["timemap"] for i in entry.get("on", [])}
+    assert on == set(changed["pitches"])
+    assert all(f'data-id="{i}"' in svg for i in on)
+
+
+def test_transpose_moves_every_pitch(satb_render):
+    xml, plain = satb_render
+    up = engrave.engrave(xml, transpose=3)
+    assert sorted(v + 3 for v in plain["pitches"].values()) == sorted(up["pitches"].values())
+
+
+def test_unsupported_file_is_an_engrave_error(tmp_path):
+    bad = tmp_path / "score.txt"
+    bad.write_text("not music")
+    with pytest.raises(engrave.EngraveError):
+        engrave.engrave(bad)
+
+
+@pytest.mark.parametrize("text", ["<nothing/>", "this is not xml at all", "<score-partwise/>"])
+def test_text_without_notes_is_an_engrave_error(tmp_path, text):
+    bad = tmp_path / "score.musicxml"
+    bad.write_text(text)
+    with pytest.raises(engrave.EngraveError, match="No notes found"):
+        engrave.engrave(bad)
+
+
+# ---------- clef MEI rewrite ----------
+
+MEI = f"""<mei xmlns="{engrave.MEI_NS}"><music><body><mdiv><score><scoreDef><staffGrp>
+<staffDef n="1" lines="5" clef.shape="G" clef.line="2"><label>Tenor</label></staffDef>
+<staffDef n="2" lines="5"><clef shape="F" line="4"/></staffDef>
+</staffGrp></scoreDef><section><staffDef n="1" clef.shape="F" clef.line="4"/></section></score></mdiv></body></music></mei>"""
+
+
+def test_set_clefs_replaces_only_the_opening_clef():
+    root = ET.fromstring(engrave._set_clefs(MEI, {1: "treble8vb", 2: "tenor"}))
+    defs = list(root.iter(engrave._q("staffDef")))
+    opening1, opening2, later1 = defs
+    assert not [a for a in opening1.attrib if a.startswith("clef.")]
+    children = [c.tag.split("}")[1] for c in opening1]
+    assert children == ["label", "clef"], "clef goes after the label"
+    assert engrave._clef_name(opening1) == "treble8vb"
+    assert engrave._clef_name(opening2) == "tenor"
+    assert len(opening2.findall(engrave._q("clef"))) == 1
+    assert later1.get("clef.shape") == "F", "mid-score clef changes are left alone"
+
+
+def test_set_clefs_ignores_unknown_names():
+    root = ET.fromstring(engrave._set_clefs(MEI, {1: "kazoo"}))
+    assert engrave._clef_name(next(root.iter(engrave._q("staffDef")))) == "treble"
+
+
+@pytest.mark.parametrize("name", list(engrave.CLEFS))
+def test_clef_names_round_trip(name):
+    root = ET.fromstring(engrave._set_clefs(MEI, {2: name}))
+    assert engrave._clef_name(list(root.iter(engrave._q("staffDef")))[1]) == name
+
+
+# ---------- MIDI ----------
+
+
+def test_midi_has_a_tempo_track_and_one_track_per_staff(satb_render):
+    xml, _ = satb_render
+    mid = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml)))
+    assert len(mid.tracks) == 5
+    assert not note_ons(mid.tracks[0])
+    assert all(note_ons(t) for t in mid.tracks[1:])
+
+
+def test_mute_silences_only_the_chosen_staves(satb_render):
+    xml, _ = satb_render
+    full = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml)))
+    muted = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml, mute=frozenset({3, 4}))))
+    assert [len(note_ons(t)) for t in muted.tracks] == [0, len(note_ons(full.tracks[1])), len(note_ons(full.tracks[2])), 0, 0]
+    # Velocity 0 keeps every event in place, so timing and length don't change.
+    assert [len(t) for t in muted.tracks] == [len(t) for t in full.tracks]
+    assert muted.length == pytest.approx(full.length)
+
+
+def test_midi_transpose(satb_render):
+    xml, _ = satb_render
+    plain = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml)))
+    down = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml, transpose=-5)))
+    assert [m.note - 5 for m in note_ons(plain.tracks[1])] == [m.note for m in note_ons(down.tracks[1])]
+
+
+def test_abc_reads_directly_in_verovio():
+    r = engrave.engrave(SAMPLES / "ode-to-joy.abc")
+    assert r["pages"] and r["pitches"]
+
+
+def test_single_note_midi():
+    mid = mido.MidiFile(file=io.BytesIO(engrave.single_note_midi(60, seconds=1.0)))
+    ons = note_ons(mid.tracks[0])
+    assert [m.note for m in ons] == [60]
+    assert mid.length > 1.0, "a trailing event keeps the release tail"

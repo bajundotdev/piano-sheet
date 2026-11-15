@@ -17,6 +17,7 @@ class EngraveError(RuntimeError):
 
 
 RESOURCES = str(files("verovio") / "data")
+FORMAT_NAMES = {"abc": "ABC", "musicxml": "MusicXML", "mxl": "MusicXML", "mei": "MEI", "humdrum": "Humdrum"}
 MEI_NS = "http://www.music-encoding.org/ns/mei"
 XML_ID = "{http://www.w3.org/XML/1998/namespace}id"
 ET.register_namespace("", MEI_NS)
@@ -54,7 +55,7 @@ def _load(tk: verovio.toolkit, path: Path) -> None:
         tk.setOptions({"inputFrom": fmt})
         ok = tk.loadData(path.read_text(encoding="utf-8", errors="replace"))
     if not ok or tk.getPageCount() == 0:
-        raise EngraveError(f"Verovio could not read {path.name}. Check that it is valid {fmt.upper()}.")
+        raise EngraveError(f"Verovio could not read this file. Check that it is valid {FORMAT_NAMES[fmt]}.")
 
 
 def _transpose_opt(semitones: int) -> dict:
@@ -175,6 +176,10 @@ def engrave(
     pages = [tk.renderToSVG(p) for p in range(1, tk.getPageCount() + 1)]
     tk.renderToMIDI()  # must run before timemap / MIDI lookups
     timemap = tk.renderToTimemap({"includeMeasures": True})
+    if not any(entry.get("on") for entry in timemap):
+        # Verovio "loads" text that isn't music at all as one empty page; say so instead of drawing it.
+        fmt = FORMAT_NAMES.get(NOTATION_EXT.get(path.suffix.lower(), ""), "notation")
+        raise EngraveError(f"No notes found. Check that the file is valid {fmt}.")
     pitches: dict[str, int] = {}
     for entry in timemap:
         for note_id in entry.get("on", []):

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 FROM ghcr.io/astral-sh/uv:0.11.14 AS uv
 
-FROM python:3.12-slim-trixie
+FROM python:3.12-slim-trixie AS runtime
 
 # FluidSynth renders MIDI -> WAV offline with the grand piano SoundFont.
 RUN apt-get update \
@@ -36,3 +36,14 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# Test image: the runtime plus pytest, so the suite runs against the same FluidSynth and Verovio.
+#   docker compose --profile test run --rm test
+FROM runtime AS test
+USER root
+ARG WITH_OMR=1
+RUN --mount=type=cache,target=/root/.cache/uv \
+    if [ "$WITH_OMR" = "1" ]; then uv sync --frozen --extra omr; else uv sync --frozen; fi
+COPY tests ./tests
+USER piano
+CMD ["pytest", "-p", "no:cacheprovider"]

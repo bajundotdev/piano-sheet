@@ -9,3 +9,4 @@ soundfonts/*
 # Batch CLI inputs/outputs
 work/*
 !work/.gitkeep
+.pytest_cache/

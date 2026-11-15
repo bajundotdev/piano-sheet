@@ -63,3 +63,15 @@ docker compose run --rm app python -m app.cli /work/my_sheet.png --transpose -2
 ```
 
 Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `./work/output`.
+
+## Tests
+
+The full suite, including the FluidSynth audio tests, runs in the test image:
+
+```bash
+docker compose --profile test run --rm test
+```
+
+Without Docker, `uv run pytest` runs everything except the three audio tests, which are skipped when FluidSynth or the SoundFont is missing.
+
+The tests cover multi-voice ABC (voice regrouping, names, clefs, lyrics, brackets and braces), engraving (timemap, pitches, staves, clef changes, transposition), MIDI muting, and every API endpoint.
