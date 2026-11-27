@@ -7,11 +7,11 @@ import { buildKeyboard, drawFalling, invalidatePalette, setFalling, setKeyLabels
 import { NEW_ABC } from "./music";
 import { initPlayer, pause, seekBy, setAudio, showMeasure, togglePlay } from "./player";
 import {
-  debounce, hear, initParts, loadInfo, loadScore, render, setTranspose, setZoom,
+  debounce, hear, initParts, loadInfo, loadScore, render, setExpressive, setTranspose, setZoom,
 } from "./score";
 import { audibleStaff, state } from "./state";
 import { stopMic, toggleMic } from "./tuner";
-import type { Health, Sample, ScoreMeta } from "./types";
+import type { AiWorkerStatus, Health, Sample, ScoreMeta } from "./types";
 
 const store = {
   get: (k: string): string | null => {
@@ -199,12 +199,59 @@ function initDock(): void {
   }
 }
 
-// ---------- health and samples ----------
+// ---------- health, ROG GPU AI status, and samples ----------
+
+function renderAiWorker(w: AiWorkerStatus | null | undefined): void {
+  state.aiWorker = w ?? null;
+  if (w?.configured && w.online) {
+    const ms = w.latencyMs != null ? ` (${Math.round(w.latencyMs)} ms)` : "";
+    el.aiDot.className = "size-2 shrink-0 rounded-full bg-ok";
+    el.aiBadge.textContent = `ROG GPU · Online${ms}`;
+    const parts = [w.gpu, w.models?.length ? w.models.join(", ") : null].filter(Boolean);
+    el.aiDetail.textContent = parts.join(" · ");
+    el.aiBadge.title = [w.url, ...parts].filter(Boolean).join(" · ");
+  } else if (w?.configured) {
+    el.aiDot.className = "size-2 shrink-0 rounded-full bg-warm";
+    el.aiBadge.textContent = "Local engine (ROG offline)";
+    el.aiDetail.textContent = "Using local partitura rules";
+    el.aiBadge.title = [w.url, w.error].filter(Boolean).join(" — ") || "ROG GPU worker unreachable; using local fallback";
+  } else {
+    el.aiDot.className = "size-2 shrink-0 rounded-full bg-ink-soft/50";
+    el.aiBadge.textContent = "Local engine";
+    el.aiDetail.textContent = "Set ROG_AI_URL for remote GPU OMR & phrasing";
+    el.aiBadge.title = "";
+  }
+}
+
+async function refreshAiStatus(): Promise<void> {
+  if (el.aiRefresh.disabled) return;
+  const wasOnline = Boolean(state.aiWorker?.online);
+  el.aiRefresh.disabled = true;
+  el.aiBadge.textContent = "Checking ROG GPU…";
+  try {
+    const next = await api.aiStatus();
+    renderAiWorker(next);
+    if (!wasOnline && next.online && state.id && state.expressive) {
+      void render({ reloadAudio: state.source === "piano", keepPosition: true });
+    }
+  } catch {
+    renderAiWorker(state.aiWorker ? { ...state.aiWorker, online: false } : null);
+  } finally {
+    el.aiRefresh.disabled = false;
+  }
+}
 
 async function loadHealth(): Promise<void> {
   try {
     const health = await api<Health>("/api/health");
     state.soundfont = health.soundfont.ready;
+    renderAiWorker(health.aiWorker);
+    if (health.expressive === false) {
+      el.expressive.disabled = true;
+      if (state.expressive) setExpressive(false);
+    } else {
+      el.expressive.disabled = false;
+    }
     if (!health.soundfont.ready) {
       setStatus("The grand piano SoundFont is still downloading. Playback starts once it lands.", "busy");
       setTimeout(loadHealth, 5000);
@@ -251,7 +298,14 @@ async function openSample(file: string): Promise<void> {
 
 async function upload(file: File): Promise<void> {
   const scan = /\.(png|jpe?g|pdf)$/i.test(file.name);
-  setStatus(scan ? `Reading ${file.name} with homr. A page usually takes 20–60 seconds.` : `Opening ${file.name}…`, "busy");
+  setStatus(
+    scan
+      ? state.aiWorker?.online
+        ? `Reading ${file.name} on ROG GPU…`
+        : `Reading ${file.name} with homr. A page usually takes 20–60 seconds.`
+      : `Opening ${file.name}…`,
+    "busy",
+  );
   const body = new FormData();
   body.append("file", file);
   try {
@@ -333,6 +387,10 @@ function initArrange(): void {
   el.zoomIn.addEventListener("click", () => setZoom(state.zoom + 6));
   el.zoomOut.addEventListener("click", () => setZoom(state.zoom - 6));
   el.mic.addEventListener("click", () => void toggleMic());
+  el.expressive.checked = state.expressive;
+  el.expressive.setAttribute("aria-checked", String(state.expressive));
+  el.expressive.addEventListener("change", () => setExpressive(el.expressive.checked));
+  el.aiRefresh.addEventListener("click", () => void refreshAiStatus());
 }
 
 // ---------- shortcuts ----------

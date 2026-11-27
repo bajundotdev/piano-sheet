@@ -5,12 +5,12 @@ import { playNotes } from "./audition";
 import { el, h, setStatus, statusIs } from "./dom";
 import { activeKeyList, markRange, paintKeys } from "./keyboard";
 import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "./music";
-import { pause, seekTo, setAudio, showMeasure, showNowPlaying, showTempo, tick, usePiano } from "./player";
+import { pause, pianoSourceText, seekTo, setAudio, showMeasure, showNowPlaying, showTempo, tick, usePiano } from "./player";
 import {
-  assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, mixQuery, mutedList, state,
+  assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, mixParams, mutedList, state,
 } from "./state";
 import { setTarget } from "./tuner";
-import type { Rendered, ScoreInfo, ScoreMeta } from "./types";
+import type { Rendered, ScoreInfo, ScoreMeta, TimemapEntry } from "./types";
 
 const debounce = <A extends unknown[]>(fn: (...a: A) => void, ms: number) => {
   let t: ReturnType<typeof setTimeout> | undefined;
@@ -27,6 +27,7 @@ export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {})
   state.id = meta.id;
   state.meta = meta;
   state.info = null;
+  renderAnnotations();
   state.muted = new Set();
   state.solo = null;
   state.clefs = {};
@@ -61,6 +62,19 @@ export async function loadInfo(): Promise<void> {
   applyInfo();
 }
 
+export function renderAnnotations(): void {
+  const list = state.info?.annotations?.filter(Boolean) ?? [];
+  if (!list.length) {
+    el.annotations.replaceChildren();
+    el.annotationsBox.hidden = true;
+    return;
+  }
+  el.annotationsLabel.textContent = state.expressive ? "Interpreting markings" : "Detected markings (straight mode)";
+  el.annotations.classList.toggle("opacity-50", !state.expressive);
+  el.annotations.replaceChildren(...list.map((m) => h("li", { class: "annotation-pill" }, m)));
+  el.annotationsBox.hidden = false;
+}
+
 function applyInfo(): void {
   const info = state.info;
   if (!info || !state.meta) return;
@@ -74,7 +88,18 @@ function applyInfo(): void {
   if (info.time) facts.push(info.time);
   if (info.measures) facts.push(`${info.measures} bars`);
   if (state.meta.origin === "omr") facts.push("read from a scan");
+  const markings = info.annotations?.filter(Boolean) ?? [];
+  if (!state.expressive) {
+    facts.push("straight tempo");
+  } else if (markings.length) {
+    const preview = markings.slice(0, 4).join(", ");
+    facts.push(markings.length > 4 ? `${preview} +${markings.length - 4}` : preview);
+  }
   el.facts.textContent = facts.join("  ·  ");
+  el.facts.title = markings.length && state.expressive
+    ? [...facts.slice(0, -1), `Markings: ${markings.join(", ")}`].join("  ·  ")
+    : facts.join("  ·  ");
+  renderAnnotations();
   if (info.range) markRange(info.range.lowMidi + state.transpose, info.range.highMidi + state.transpose);
   else markRange(null);
   buildKeySelect();
@@ -87,7 +112,65 @@ let renderAbort: AbortController | null = null;
 let lastRenderWidth = 0;
 let pendingResizeRender = false;
 
-export async function render({ newScore = false, reloadAudio = true } = {}): Promise<void> {
+/** Map a playhead position (ms) across straight/expressive timemaps via quarter-note qstamp. */
+function mapTimemapMs(from: TimemapEntry[], to: TimemapEntry[], ms: number): number {
+  if (ms <= 0 || !from.length || !to.length) return Math.max(0, ms);
+  let i = -1;
+  for (let idx = 0; idx < from.length; idx++) {
+    if (from[idx]!.tstamp <= ms) i = idx;
+    else break;
+  }
+  let q: number;
+  let tailMs = 0;
+  if (i < 0) {
+    const first = from[0]!;
+    if (first.qstamp == null) return ms;
+    q = first.tstamp > 0 ? first.qstamp * (ms / first.tstamp) : first.qstamp;
+  } else {
+    const cur = from[i]!;
+    if (cur.qstamp == null) return ms;
+    let next: TimemapEntry | undefined;
+    for (let j = i + 1; j < from.length; j++) {
+      const cand = from[j]!;
+      if (cand.tstamp > cur.tstamp && cand.qstamp != null) {
+        next = cand;
+        break;
+      }
+    }
+    if (next?.qstamp != null) {
+      const frac = (ms - cur.tstamp) / (next.tstamp - cur.tstamp);
+      q = cur.qstamp + frac * (next.qstamp - cur.qstamp);
+    } else {
+      q = cur.qstamp;
+      tailMs = Math.max(0, ms - cur.tstamp);
+    }
+  }
+  let k = -1;
+  for (let idx = 0; idx < to.length; idx++) {
+    const cq = to[idx]!.qstamp;
+    if (cq == null) return ms;
+    if (cq <= q) k = idx;
+    else break;
+  }
+  if (k < 0) {
+    const first = to[0]!;
+    if (first.qstamp == null) return ms;
+    return first.qstamp > 0 ? first.tstamp * (q / first.qstamp) : first.tstamp;
+  }
+  if (tailMs > 0) return to[to.length - 1]!.tstamp + tailMs;
+  const curTo = to[k]!;
+  const curQ = curTo.qstamp!;
+  for (let m = k + 1; m < to.length; m++) {
+    const cand = to[m]!;
+    if (cand.qstamp != null && cand.qstamp > curQ) {
+      const frac = (q - curQ) / (cand.qstamp - curQ);
+      return curTo.tstamp + frac * (cand.tstamp - curTo.tstamp);
+    }
+  }
+  return curTo.tstamp;
+}
+
+export async function render({ newScore = false, reloadAudio = true, keepPosition = false } = {}): Promise<void> {
   if (!state.id) return;
   renderAbort?.abort();
   const ctrl = new AbortController();
@@ -97,16 +180,25 @@ export async function render({ newScore = false, reloadAudio = true } = {}): Pro
   lastRenderWidth = containerWidth;
   pendingResizeRender = false;
   const width = Math.max(300, containerWidth - 56);
-  const params = new URLSearchParams({
-    transpose: String(state.transpose),
-    width: String(Math.round((width * 100) / state.zoom)),
-    scale: String(state.zoom),
-  });
   const clefs = Object.entries(state.clefs).map(([n, c]) => `${n}:${c}`).join(",");
-  if (clefs) params.set("clefs", clefs);
+  const prevTimemap = state.timemap;
   try {
-    const r = await api<Rendered>(`/api/scores/${state.id}/render?${params}`, { signal: ctrl.signal });
+    const r = await api.render(
+      state.id,
+      {
+        transpose: state.transpose,
+        width: Math.round((width * 100) / state.zoom),
+        scale: state.zoom,
+        clefs,
+        expressive: state.expressive,
+      },
+      ctrl.signal,
+    );
     if (seq !== state.renderSeq) return;
+    const prevPending = keepPosition && !state.audioReady ? state.pending : null;
+    const rawSec = prevPending ? prevPending.resumeAt : keepPosition ? el.audio.currentTime : 0;
+    const wasPlaying = prevPending ? prevPending.wasPlaying : keepPosition && !el.audio.paused;
+    const resumeAt = keepPosition ? mapTimemapMs(prevTimemap, r.timemap, rawSec * 1000) / 1000 : 0;
     const scoreTitle = state.info?.title || state.meta?.name || "Engraved score";
     el.score.replaceChildren(
       ...r.pages.map((svg, i) => {
@@ -124,14 +216,32 @@ export async function render({ newScore = false, reloadAudio = true } = {}): Pro
     if (newScore) buildParts();
     dimMutedStaves();
     if (!statusIs("busy", "SoundFont")) setStatus("");
-    if (state.source === "piano" && reloadAudio) setAudio();
-    else tick(true);
+    if (state.source === "piano" && reloadAudio) {
+      setAudio(keepPosition ? { keepPosition: true, resumeAt, wasPlaying } : {});
+    } else {
+      tick(true);
+    }
     state.pageCount = r.pages.length;
-    setExports();
+    updateExportLinks();
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") return;
     if (seq === state.renderSeq) setStatus(e instanceof Error ? e.message : String(e), "error");
   }
+}
+
+export function setExpressive(on: boolean): void {
+  state.expressive = on;
+  el.expressive.checked = on;
+  el.expressive.setAttribute("aria-checked", String(on));
+  if (state.source === "piano") el.sourceLabel.textContent = pianoSourceText();
+  renderAnnotations();
+  applyInfo();
+  updateExportLinks();
+  if (!state.id) return;
+  if (state.source === "piano") {
+    setStatus(on ? "Re-rendering expressive piano…" : "Re-rendering straight tempo…", "busy");
+  }
+  void render({ reloadAudio: state.source === "piano", keepPosition: true });
 }
 
 function indexScore(r: Rendered): void {
@@ -406,11 +516,12 @@ export function hear(entries: { pitch: number; staff?: number }[], seconds = 0.9
 
 // ---------- exports ----------
 
-export function setExports(): void {
+export function updateExportLinks(): void {
   if (!state.id || !state.meta) return;
   const base = `/api/scores/${state.id}`;
   const t = state.transpose ? ` (${state.transpose > 0 ? "+" : ""}${state.transpose})` : "";
   const mix = mutedList().length ? ", without muted parts" : "";
+  const mode = state.expressive ? "" : ", straight tempo";
   const item = (href: string, label: string, hint: string) =>
     h("a", { class: "menu-item flex-col items-start gap-0", href, download: "" }, h("span", { class: "font-semibold" }, label), h("span", { class: "text-xs text-ink-soft" }, hint));
   const svg = h(
@@ -421,8 +532,8 @@ export function setExports(): void {
   );
   svg.addEventListener("click", downloadSvgs);
   const items: Node[] = [
-    item(`${base}/audio.wav${mixQuery({ download: "true" })}`, "Grand piano audio", `WAV${t}${mix}`),
-    item(`${base}/score.mid${mixQuery()}`, "MIDI", `For a DAW or vocal tuning${t}${mix}`),
+    item(api.audioUrl(state.id, mixParams({ download: true })), "Grand piano audio", `WAV${t}${mix}${mode}`),
+    item(api.midiUrl(state.id, mixParams()), "MIDI", `For a DAW or vocal tuning${t}${mix}${mode}`),
     item(`${base}/score.musicxml${state.transpose ? `?transpose=${state.transpose}` : ""}`, "MusicXML", `Opens in MuseScore${t}`),
     svg,
   ];
@@ -432,6 +543,8 @@ export function setExports(): void {
   }
   el.exportList.replaceChildren(...items);
 }
+
+export const setExports = updateExportLinks;
 
 function downloadSvgs(): void {
   const name = state.meta?.name ?? "score";
