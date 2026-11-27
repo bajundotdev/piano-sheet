@@ -7,7 +7,8 @@ x-image: &image
     context: .
     target: runtime
     args:
-      WITH_OMR: ${WITH_OMR:-1}
+      # Default 0 on Mac: heavy OMR, VLM, and neural phrasing models run on the ROG laptop GPU (rog/).
+      WITH_OMR: ${WITH_OMR:-0}
 
 services:
   # One-shot: downloads the Salamander Grand Piano SF2 (~310 MB) into ./soundfonts if missing.
@@ -25,10 +26,18 @@ services:
         condition: service_completed_successfully
     ports:
       - "${PORT:-8000}:8000"
+    extra_hosts:
+      - "rog-ai:${ROG_TAILSCALE_IP:-100.64.167.48}"
     environment:
       SYNTH_GAIN: ${SYNTH_GAIN:-1.2}
       # Point at any other .sf2 dropped into ./soundfonts, e.g. /soundfonts/MyPiano.sf2
       SOUNDFONT: ${SOUNDFONT:-/soundfonts/SalamanderGrandPiano.sf2}
+      # Streamlined connection to the ROG laptop NVIDIA GPU AI worker (see .env.example & rog/deploy.sh)
+      ROG_AI_URL: ${ROG_AI_URL:-}
+      ROG_AI_TOKEN: ${ROG_AI_TOKEN:-}
+      ROG_OMR_TIMEOUT_S: ${ROG_OMR_TIMEOUT_S:-90}
+      ROG_EXP_TIMEOUT_S: ${ROG_EXP_TIMEOUT_S:-15}
+      ROG_HEALTH_TTL_S: ${ROG_HEALTH_TTL_S:-5}
     volumes:
       - ./soundfonts:/soundfonts
       - scores:/data
@@ -43,7 +52,7 @@ services:
       context: .
       target: test
       args:
-        WITH_OMR: ${WITH_OMR:-1}
+        WITH_OMR: ${WITH_TEST_OMR:-1}
     profiles: ["test"]
     volumes:
       - ./soundfonts:/soundfonts:ro

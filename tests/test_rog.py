@@ -1,0 +1,578 @@
+"""Tests for the Mac-side ROG GPU client (app/rog_client.py) and ROG CUDA worker (rog/server.py)."""
+
+from __future__ import annotations
+
+import base64
+import email
+import http.server
+import io
+import json
+import socket
+import threading
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import rog_client
+from conftest import SATB
+from rog import server as rog_server
+
+
+SAMPLE_XML = """<?xml version="1.0" encoding="utf-8"?>
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1">
+      <part-name>Vocal</part-name>
+      <score-instrument id="P1-I1"><instrument-name>Choir</instrument-name></score-instrument>
+      <midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>54</midi-program></midi-instrument>
+    </score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+      </attributes>
+      <!-- imgpos: 240, 180 -->
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+      <note><chord/><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+      <note><chord/><pitch><step>G</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+      <note><pitch><step>F</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>
+"""
+
+
+@pytest.fixture(autouse=True)
+def _clean_rog_env(monkeypatch: pytest.MonkeyPatch):
+    for var in (
+        "ROG_AI_URL",
+        "ROG_AI_TOKEN",
+        "ROG_OMR_TIMEOUT_S",
+        "ROG_EXP_TIMEOUT_S",
+        "ROG_HEALTH_TTL_S",
+        "ROG_CONNECT_TIMEOUT_S",
+        "OLLAMA_URL",
+        "OLLAMA_MODEL",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    rog_client.reset_cache()
+    with rog_server._probe_lock:
+        rog_server._gpu_cache = None
+        rog_server._ollama_cache.clear()
+    yield
+    rog_client.reset_cache()
+
+
+class _MockRogServer:
+    """Threaded HTTP/1.1 keep-alive mock server exercising rog_client pooling, auth, and endpoints."""
+
+    def __init__(self, *, required_token: str = "", drop_first_post: bool = False) -> None:
+        self.required_token = required_token
+        self.drop_first_post = drop_first_post
+        self._dropped_once = False
+        self.requests: list[dict[str, Any]] = []
+        self.omr_status = 200
+        self.omr_body: dict[str, Any] = {
+            "filename": "page.musicxml",
+            "musicxml": SAMPLE_XML,
+            "musicxml_b64": base64.b64encode(SAMPLE_XML.encode("utf-8")).decode("ascii"),
+            "summary": {
+                "gpu": "NVIDIA GeForce RTX 2070 (8192 MiB)",
+                "added": 2,
+                "annotations": ["Allegro", "dolce"],
+            },
+        }
+        self.exp_status = 200
+        self.exp_body: dict[str, Any] = {
+            "engine": "rog-neural-phrasing-cuda",
+            "device": "cuda",
+            "gpu": "NVIDIA GeForce RTX 2070 (8192 MiB)",
+            "baseBpm": 108.0,
+            "tempoCurve": [{"beat": 0.0, "bpm": 108.0, "scale": 1.0}],
+            "notes": [{"key": "1:0:60:0", "velocity": 78, "onsetShiftMs": -3.5, "durationRatio": 0.95}],
+            "pedals": [{"beat": 0.06, "cc": 64, "value": 96}],
+        }
+
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, _fmt: str, *_args: Any) -> None:
+                return
+
+            def _check_auth(self) -> bool:
+                if not outer.required_token:
+                    return True
+                auth = self.headers.get("Authorization", "")
+                if auth == f"Bearer {outer.required_token}":
+                    return True
+                payload = json.dumps({"detail": "Unauthorized"}).encode("utf-8")
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return False
+
+            def _send_json(self, code: int, obj: dict[str, Any]) -> None:
+                raw = json.dumps(obj).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self) -> None:
+                outer.requests.append(
+                    {
+                        "method": "GET",
+                        "path": self.path,
+                        "auth": self.headers.get("Authorization"),
+                        "client_port": self.client_address[1],
+                    }
+                )
+                if not self._check_auth():
+                    return
+                if self.path == "/health":
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "gpu": "NVIDIA GeForce RTX 2070 (8192 MiB)",
+                            "models": ["homr-gpu", "rapidocr", "qwen2.5vl:7b", "pianist-neural-phrasing-cuda"],
+                        },
+                    )
+                else:
+                    self._send_json(404, {"detail": "Not found"})
+
+            def do_POST(self) -> None:
+                if outer.drop_first_post and not outer._dropped_once:
+                    outer._dropped_once = True
+                    self.connection.close()
+                    return
+
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length) if length > 0 else b""
+                outer.requests.append(
+                    {
+                        "method": "POST",
+                        "path": self.path,
+                        "auth": self.headers.get("Authorization"),
+                        "content_type": self.headers.get("Content-Type", ""),
+                        "body": body,
+                        "client_port": self.client_address[1],
+                    }
+                )
+                if not self._check_auth():
+                    return
+                if self.path == "/v1/omr":
+                    self._send_json(outer.omr_status, outer.omr_body)
+                elif self.path == "/v1/expressive":
+                    self._send_json(outer.exp_status, outer.exp_body)
+                else:
+                    self._send_json(404, {"detail": "Not found"})
+
+        self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self._httpd.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+        self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        self._thread.join(timeout=2.0)
+
+
+@pytest.fixture
+def mock_rog():
+    srv = _MockRogServer()
+    try:
+        yield srv
+    finally:
+        srv.close()
+
+
+# ---------- Mac-side app/rog_client.py tests ----------
+
+
+def test_rog_client_unconfigured_defaults(monkeypatch: pytest.MonkeyPatch):
+    assert rog_client.configured() is False
+    st = rog_client.status()
+    assert st == {
+        "configured": False,
+        "online": False,
+        "url": None,
+        "gpu": None,
+        "models": [],
+        "latencyMs": None,
+        "error": None,
+    }
+    assert rog_client.expressive_plan(b"X:1\nK:C\nCDEF|]\n", "abc") is None
+
+    monkeypatch.setenv("ROG_AI_URL", "ftp://rog-ai:8090")
+    assert rog_client.configured() is False
+
+    with pytest.raises(rog_client.RogUnavailableError, match="not configured"):
+        rog_client.omr_and_annotate(Path("nonexistent.png"))
+
+
+def test_rog_client_status_caching_and_keepalive_pooling(monkeypatch: pytest.MonkeyPatch, mock_rog: _MockRogServer):
+    monkeypatch.setenv("ROG_AI_URL", f"{mock_rog.url}///")
+    monkeypatch.setenv("ROG_HEALTH_TTL_S", "30")
+
+    assert rog_client.configured() is True
+    first = rog_client.status()
+    assert first["configured"] is True
+    assert first["online"] is True
+    assert first["url"] == mock_rog.url
+    assert first["gpu"] == "NVIDIA GeForce RTX 2070 (8192 MiB)"
+    assert "qwen2.5vl:7b" in first["models"]
+    assert isinstance(first["latencyMs"], float) and first["latencyMs"] >= 0.0
+    assert first["error"] is None
+    assert len(mock_rog.requests) == 1
+
+    # Mutating caller copy must not pollute cached state, and cached call must not hit network.
+    first["models"].append("tampered")
+    second = rog_client.status()
+    assert "tampered" not in second["models"]
+    assert len(mock_rog.requests) == 1
+
+    # Force refresh bypasses TTL AND reuses the pooled keep-alive socket (same ephemeral client port).
+    forced = rog_client.status(force=True)
+    assert forced["online"] is True
+    assert len(mock_rog.requests) == 2
+    assert mock_rog.requests[0]["client_port"] == mock_rog.requests[1]["client_port"]
+
+
+def test_rog_client_retries_automatically_on_dropped_keepalive_socket(monkeypatch: pytest.MonkeyPatch):
+    srv = _MockRogServer(drop_first_post=True)
+    try:
+        monkeypatch.setenv("ROG_AI_URL", srv.url)
+        # Warm the keep-alive pool with GET /health, then trigger server drop on reused POST socket.
+        assert rog_client.status()["online"] is True
+        plan = rog_client.expressive_plan(b"X:1\nK:C\nCDEF|]\n", "abc", transpose=2)
+        assert plan is not None
+        assert plan["engine"] == "rog-neural-phrasing-cuda"
+        assert srv._dropped_once is True
+    finally:
+        srv.close()
+
+
+def test_rog_client_fast_offline_failover(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    # Bind and immediately close an ephemeral socket to guarantee a closed local port.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        closed_port = s.getsockname()[1]
+
+    monkeypatch.setenv("ROG_AI_URL", f"http://127.0.0.1:{closed_port}")
+    monkeypatch.setenv("ROG_CONNECT_TIMEOUT_S", "0.25")
+    monkeypatch.setenv("ROG_HEALTH_TTL_S", "10")
+
+    t0 = time.perf_counter()
+    plan = rog_client.expressive_plan(b"X:1\nK:C\nCDEF|]\n", "abc")
+    elapsed_first = time.perf_counter() - t0
+    assert plan is None
+    assert elapsed_first < 0.5
+
+    # Subsequent calls within ROG_HEALTH_TTL_S short-circuit from offline health cache in <5 ms.
+    t1 = time.perf_counter()
+    assert rog_client.expressive_plan(b"X:1\nK:C\nCDEF|]\n", "abc") is None
+    assert (time.perf_counter() - t1) < 0.02
+
+    st = rog_client.status()
+    assert st["configured"] is True
+    assert st["online"] is False
+    assert st["error"] is not None
+
+    scan = tmp_path / "scan.png"
+    scan.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    with pytest.raises(rog_client.RogUnavailableError):
+        rog_client.omr_and_annotate(scan)
+
+
+def test_rog_client_bearer_token_and_omr_and_expressive_payloads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    srv = _MockRogServer(required_token="super-secret-rog")
+    try:
+        monkeypatch.setenv("ROG_AI_URL", srv.url)
+        scan = tmp_path / "etude-page1.png"
+        scan_data = b"\x89PNG\r\n\x1a\nsynthetic-scan-bytes"
+        scan.write_bytes(scan_data)
+
+        # Without token: status reports offline w/ 401, OMR raises RogError, expressive_plan returns None.
+        st_no_tok = rog_client.status(force=True)
+        assert st_no_tok["online"] is False
+        assert "401" in (st_no_tok["error"] or "")
+
+        with pytest.raises(rog_client.RogError, match="401"):
+            rog_client.omr_and_annotate(scan)
+
+        rog_client.reset_cache()
+        assert rog_client.expressive_plan(SATB.encode("utf-8"), "abc") is None
+
+        # With matching ROG_AI_TOKEN: all 3 calls succeed and send Authorization: Bearer ...
+        monkeypatch.setenv("ROG_AI_TOKEN", "super-secret-rog")
+        st_ok = rog_client.status(force=True)
+        assert st_ok["online"] is True
+
+        xml_bytes, summary = rog_client.omr_and_annotate(scan)
+        assert b"<score-partwise" in xml_bytes
+        assert summary["annotations"] == ["Allegro", "dolce"]
+
+        omr_req = next(r for r in reversed(srv.requests) if r["path"] == "/v1/omr")
+        assert omr_req["auth"] == "Bearer super-secret-rog"
+        msg = email.message_from_bytes(
+            f"Content-Type: {omr_req['content_type']}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + omr_req["body"]
+        )
+        parts = [p for p in msg.walk() if p.get_content_disposition() == "form-data"]
+        assert len(parts) == 1
+        assert parts[0].get_filename() == "etude-page1.png"
+        assert parts[0].get_payload(decode=True) == scan_data
+
+        plan = rog_client.expressive_plan(SATB.encode("utf-8"), "abc", transpose=-3)
+        assert plan is not None
+        assert plan["pedals"] == [{"beat": 0.06, "cc": 64, "value": 96}]
+        exp_req = next(r for r in reversed(srv.requests) if r["path"] == "/v1/expressive")
+        sent_json = json.loads(exp_req["body"].decode("utf-8"))
+        assert sent_json["format"] == "abc"
+        assert sent_json["transpose"] == -3
+        assert base64.b64decode(sent_json["score_b64"]) == SATB.encode("utf-8")
+    finally:
+        srv.close()
+
+
+def test_rog_client_omr_error_handling(monkeypatch: pytest.MonkeyPatch, mock_rog: _MockRogServer, tmp_path: Path):
+    monkeypatch.setenv("ROG_AI_URL", mock_rog.url)
+
+    with pytest.raises(rog_client.RogError, match="does not exist"):
+        rog_client.omr_and_annotate(tmp_path / "missing.png")
+
+    empty = tmp_path / "empty.png"
+    empty.write_bytes(b"")
+    with pytest.raises(rog_client.RogError, match="empty"):
+        rog_client.omr_and_annotate(empty)
+
+    valid = tmp_path / "bad-scan.png"
+    valid.write_bytes(b"scan-bytes")
+
+    mock_rog.omr_status = 422
+    mock_rog.omr_body = {"detail": "homr could not read this scan."}
+    with pytest.raises(rog_client.RogError, match="homr could not read"):
+        rog_client.omr_and_annotate(valid)
+
+    mock_rog.omr_status = 503
+    mock_rog.omr_body = {"detail": "GPU worker warming up"}
+    with pytest.raises(rog_client.RogUnavailableError, match="503"):
+        rog_client.omr_and_annotate(valid)
+
+
+# ---------- ROG-side rog/server.py FastAPI endpoint tests ----------
+
+
+def test_rog_server_health_and_bearer_auth(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        rog_server,
+        "_probe_gpu",
+        lambda: {
+            "gpu": "NVIDIA GeForce RTX 2070 (8192 MiB)",
+            "vramMb": 8192,
+            "cuda": True,
+            "onnxProviders": ["CUDAExecutionProvider", "CPUExecutionProvider"],
+        },
+    )
+    monkeypatch.setattr(
+        rog_server,
+        "_probe_ollama",
+        lambda: {
+            "url": "http://ollama:11434",
+            "model": "qwen2.5vl:7b",
+            "online": True,
+            "installedModels": ["qwen2.5vl:7b"],
+        },
+    )
+    monkeypatch.setattr(rog_server, "_homr_executable", lambda: "/opt/venv/bin/homr")
+
+    with TestClient(rog_server.app) as c:
+        r = c.get("/health")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["ok"] is True
+        assert body["gpu"] == "NVIDIA GeForce RTX 2070 (8192 MiB)"
+        assert body["vramMb"] == 8192
+        assert body["cuda"] is True
+        assert "homr-gpu" in body["models"]
+        assert "qwen2.5vl:7b" in body["models"]
+
+        # Enable bearer token auth dynamically via ROG_AI_TOKEN.
+        monkeypatch.setenv("ROG_AI_TOKEN", "rog-tailnet-token")
+        assert c.get("/health").status_code == 401
+        assert c.get("/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        ok = c.get("/health", headers={"Authorization": "Bearer rog-tailnet-token"})
+        assert ok.status_code == 200
+        assert ok.json()["ok"] is True
+
+
+def test_rog_server_omr_endpoint_with_ollama_vlm_grounding_and_piano_normalization(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("OLLAMA_URL", "http://ollama.local:11434")
+    monkeypatch.setenv("OLLAMA_MODEL", "qwen2.5vl:7b")
+    monkeypatch.setattr(
+        rog_server,
+        "_probe_gpu",
+        lambda: {
+            "gpu": "NVIDIA GeForce RTX 2070 (8192 MiB)",
+            "vramMb": 8192,
+            "cuda": True,
+            "onnxProviders": ["CUDAExecutionProvider"],
+        },
+    )
+
+    def fake_run_homr(scan_path: Path) -> Path:
+        out = scan_path.with_suffix(".musicxml")
+        out.write_text(SAMPLE_XML, encoding="utf-8")
+        return out
+
+    monkeypatch.setattr(rog_server, "_run_homr", fake_run_homr)
+
+    class _FakeOllamaResp:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self) -> bytes:
+            inner = json.dumps(
+                {
+                    "annotations": [
+                        {"bbox": [120, 60, 260, 95], "kind": "tempo", "text": "Allegro"},
+                        {"bbox": [220, 210, 310, 240], "kind": "words", "text": "dolce"},
+                    ]
+                }
+            )
+            return json.dumps({"response": inner}).encode("utf-8")
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_kw: _FakeOllamaResp())
+
+    with TestClient(rog_server.app) as c:
+        bad_ext = c.post("/v1/omr", files={"file": ("notes.docx", b"PK", "application/octet-stream")})
+        assert bad_ext.status_code == 415
+
+        empty_scan = c.post("/v1/omr", files={"file": ("empty.png", b"", "image/png")})
+        assert empty_scan.status_code == 422
+
+        ok = c.post("/v1/omr", files={"file": ("sonata.png", b"\x89PNG\r\n\x1a\npage", "image/png")})
+        assert ok.status_code == 200, ok.text
+        payload = ok.json()
+        assert payload["filename"] == "sonata.musicxml"
+        xml_text = payload["musicxml"]
+        assert base64.b64decode(payload["musicxml_b64"]).decode("utf-8") == xml_text
+        # homr's midi-program 54 (Voice Oohs) normalized to 1 (Acoustic Grand Piano).
+        assert "<midi-program>1</midi-program>" in xml_text
+        assert "<midi-program>54</midi-program>" not in xml_text
+        # VLM grounded markings injected when running standalone or via app.annotate.
+        assert "Allegro" in xml_text
+        assert payload["summary"]["gpu"] == "NVIDIA GeForce RTX 2070 (8192 MiB)"
+        assert payload["summary"]["ollamaModel"] == "qwen2.5vl:7b"
+
+
+def test_rog_server_expressive_endpoint_shapes_chords_tempo_and_pedals(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        rog_server,
+        "_probe_gpu",
+        lambda: {
+            "gpu": "NVIDIA GeForce RTX 2070 (8192 MiB)",
+            "vramMb": 8192,
+            "cuda": True,
+            "onnxProviders": ["CUDAExecutionProvider"],
+        },
+    )
+
+    with TestClient(rog_server.app) as c:
+        assert c.post("/v1/expressive", json={}).status_code == 422
+        assert c.post("/v1/expressive", json={"score_b64": "!!!not-base64!!!"}).status_code == 422
+
+        # Test MusicXML chord voicing (C4-E4-G4 chord at beat 0 -> G4 top note voiced brightest).
+        r_xml = c.post(
+            "/v1/expressive",
+            json={
+                "score_b64": base64.b64encode(SAMPLE_XML.encode("utf-8")).decode("ascii"),
+                "format": "musicxml",
+                "transpose": 0,
+            },
+        )
+        assert r_xml.status_code == 200, r_xml.text
+        plan = r_xml.json()
+        assert plan["device"] == "cuda"
+        assert plan["gpu"] == "NVIDIA GeForce RTX 2070 (8192 MiB)"
+        assert len(plan["notes"]) == 4
+
+        chord_notes = {n["pitch"]: n for n in plan["notes"] if n["qstampTicks"] == 0}
+        assert set(chord_notes) == {60, 64, 67}
+        assert chord_notes[67]["velocity"] > chord_notes[64]["velocity"], "melody top note voiced above inner chord tone"
+        assert chord_notes[60]["velocity"] > chord_notes[64]["velocity"], "bass root voiced above inner chord tone"
+        assert "gate" in chord_notes[67] and "duration_ratio" in chord_notes[67]
+        assert plan["tempo_curve"] == plan["tempoCurve"]
+        assert "qstamp" in plan["tempo_curve"][0] and "bpm" in plan["tempo_curve"][0]
+        assert any(p["cc"] == 64 and p["value"] > 0 and "qstamp" in p for p in plan["pedals"])
+        assert plan["pedals"][-1]["value"] == 0
+
+        # Test multi-voice ABC score with transposition (+2 semitones).
+        r_abc = c.post(
+            "/v1/expressive",
+            json={"score": SATB, "format": "abc", "transpose": 2},
+        )
+        assert r_abc.status_code == 200, r_abc.text
+        abc_plan = r_abc.json()
+        assert abc_plan["baseBpm"] == 90.0
+        assert len(abc_plan["notes"]) >= 12
+        assert len(abc_plan["tempoCurve"]) >= 2
+        assert len(abc_plan["velocityByKey"]) >= 12
+
+
+def test_mac_and_rog_compose_dockerfile_and_env_contracts():
+    root = Path(__file__).resolve().parent.parent
+
+    mac_compose = (root / "compose.yaml").read_text(encoding="utf-8")
+    assert "WITH_OMR: ${WITH_OMR:-0}" in mac_compose
+    assert "ROG_AI_URL: ${ROG_AI_URL:-}" in mac_compose
+    assert "ROG_AI_TOKEN: ${ROG_AI_TOKEN:-}" in mac_compose
+
+    env_example = (root / ".env.example").read_text(encoding="utf-8")
+    assert "ROG_AI_URL=http://rog-ai:8090" in env_example
+    assert "100.64.167.48" in env_example
+    assert "WITH_OMR=0" in env_example
+
+    rog_pyproject = (root / "rog" / "pyproject.toml").read_text(encoding="utf-8")
+    assert "homr[gpu] @ git+https://github.com/bajundotdev/homr@74f2e11" in rog_pyproject
+    assert "onnxruntime-gpu" in rog_pyproject
+    assert "partitura" in rog_pyproject
+
+    rog_dockerfile = (root / "rog" / "Dockerfile").read_text(encoding="utf-8")
+    assert "nvidia/cuda:" in rog_dockerfile
+    assert "pytorch_model_617-b37c78a93962ecd3b4d64c17c1e4e9452e695497" in rog_dockerfile
+    assert "homr --init" in rog_dockerfile
+
+    rog_compose = (root / "rog" / "compose.yaml").read_text(encoding="utf-8")
+    assert "sheet-piano-rog-ai" in rog_compose
+    assert "${ROG_AI_PORT:-8090}:8090" in rog_compose
+    assert "driver: nvidia" in rog_compose
+    assert "qwen2.5vl:7b" in rog_compose
+
+    deploy_sh = root / "rog" / "deploy.sh"
+    assert deploy_sh.is_file()
+    assert deploy_sh.stat().st_mode & 0o111, "rog/deploy.sh must be executable"
+    assert 'ROG_HOST="${ROG_HOST:-rog-ai}"' in deploy_sh.read_text(encoding="utf-8")
+

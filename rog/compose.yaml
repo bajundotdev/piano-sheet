@@ -1,0 +1,75 @@
+name: sheet-piano-rog
+
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+
+services:
+  sheet-piano-rog-ai:
+    image: sheet-piano-rog-ai:latest
+    container_name: sheet-piano-rog-ai
+    init: true
+    build:
+      context: ..
+      dockerfile: rog/Dockerfile
+    <<: *gpu
+    depends_on:
+      ollama:
+        condition: service_started
+    ports:
+      - "${ROG_AI_PORT:-8090}:8090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      ROG_AI_TOKEN: ${ROG_AI_TOKEN:-}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5vl:7b}
+      OMR_TIMEOUT_S: ${OMR_TIMEOUT_S:-180}
+      PIANIST_CHECKPOINT: ${PIANIST_CHECKPOINT:-}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - rog-models:/models
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: sheet-piano-ollama
+    <<: *gpu
+    # Internal compose DNS `http://ollama:11434` + loopback port 11435 so host Ollama on :11434 never collides.
+    expose:
+      - "11434"
+    ports:
+      - "127.0.0.1:${OLLAMA_HOST_PORT:-11435}:11434"
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      OLLAMA_KEEP_ALIVE: "30m"
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+
+  # One-shot GPU model puller: ensures qwen2.5vl:7b is downloaded on the ROG laptop automatically.
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_started
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5vl:7b}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until ollama list >/dev/null 2>&1; do sleep 2; done
+        ollama pull "$${OLLAMA_MODEL}"
+    restart: "no"
+
+volumes:
+  rog-models:
+  ollama-models:
