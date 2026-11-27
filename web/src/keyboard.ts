@@ -1,8 +1,8 @@
 // The 88-key keyboard (A0..C8) and the falling-notes lane above it, which share one geometry.
 
 import { el } from "./dom";
-import { isBlack, keyLetter, octave, pc } from "./music";
-import { state } from "./state";
+import { isBlack, keyLetter, noteName, octave, pc } from "./music";
+import { audibleStaff, state } from "./state";
 import type { PartColour } from "./types";
 
 const LOW = 21;
@@ -26,6 +26,7 @@ export function buildKeyboard(onPress: (pitch: number) => void): void {
     const k = document.createElement("div");
     k.className = isBlack(p) ? "b" : `w${p === 60 ? " c4mark" : ""}`;
     k.dataset.p = String(p);
+    k.title = noteName(p);
     if (pc(p) === 0) k.dataset.c = ""; // C keys keep their label on narrow screens
     k.style.left = `${x * 100}%`;
     k.style.width = `${w * 100}%`;
@@ -41,21 +42,30 @@ export function buildKeyboard(onPress: (pitch: number) => void): void {
 
   let down = false;
   let last = 0;
-  const hit = (e: PointerEvent) => {
-    const p = Number((e.target as HTMLElement).closest<HTMLElement>("[data-p]")?.dataset.p);
+  const hitAt = (target: Element | null) => {
+    const p = Number(target?.closest<HTMLElement>("[data-p]")?.dataset.p);
     if (p && p !== last) {
       last = p;
       onPress(p);
     }
   };
   el.keys.addEventListener("pointerdown", (e) => {
+    if (e.button > 0) return;
     e.preventDefault();
     down = true;
     last = 0;
-    hit(e);
+    hitAt(e.target as Element | null);
   });
-  el.keys.addEventListener("pointerover", (e) => down && hit(e)); // glissando
-  addEventListener("pointerup", () => (down = false));
+  el.keys.addEventListener("pointermove", (e) => {
+    if (down) hitAt(document.elementFromPoint(e.clientX, e.clientY));
+  });
+  const release = () => {
+    down = false;
+    last = 0;
+  };
+  addEventListener("pointerup", release);
+  addEventListener("pointercancel", release);
+  addEventListener("blur", release);
 }
 
 export function setKeyLabels(mode: "white" | "all" | "off"): void {
@@ -95,15 +105,27 @@ export const activeKeyList = (): { pitch: number; cls?: PartColour }[] =>
 
 const LOOKAHEAD_MS = 3000;
 let fallingOn = true;
+let palette: Record<string, string> | null = null;
+
+export function invalidatePalette(): void {
+  palette = null;
+}
 
 export function setFalling(on: boolean): void {
   fallingOn = on;
   el.falling.hidden = !on;
-  drawFalling(el.audio.currentTime * 1000);
+  drawFalling(el.audio.currentTime * 1000, audibleStaff);
 }
 
 function cssVar(name: string): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#7c5cd6";
+  if (!palette) {
+    const style = getComputedStyle(document.documentElement);
+    palette = {};
+    for (const k of ["--color-line", "--color-p1", "--color-p2", "--color-p3", "--color-p4", "--color-pp"]) {
+      palette[k] = style.getPropertyValue(k).trim() || "#7c5cd6";
+    }
+  }
+  return palette[name] ?? "#7c5cd6";
 }
 
 /** Notes due in the next few seconds fall towards the keys; a note touches the keyboard as it sounds. */

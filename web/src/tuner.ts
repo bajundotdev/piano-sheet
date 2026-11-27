@@ -5,7 +5,15 @@ import { el, setStatus } from "./dom";
 import { midiHz, noteName } from "./music";
 
 let target: number | null = null;
-let mic: { stream: MediaStream; analyser: AnalyserNode; buf: Float32Array<ArrayBuffer>; last: number; raf: number } | null = null;
+let starting = false;
+let mic: {
+  stream: MediaStream;
+  source: MediaStreamAudioSourceNode;
+  analyser: AnalyserNode;
+  buf: Float32Array<ArrayBuffer>;
+  last: number;
+  raf: number;
+} | null = null;
 
 export function setTarget(pitch: number): void {
   target = pitch;
@@ -14,28 +22,42 @@ export function setTarget(pitch: number): void {
 }
 
 export async function toggleMic(): Promise<void> {
-  if (mic) return stopMic();
+  if (mic) {
+    stopMic();
+    return;
+  }
+  if (starting) return;
+  starting = true;
+  el.mic.disabled = true;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
     const ac = audioCtx();
+    if (ac.state === "suspended") await ac.resume().catch(() => undefined);
+    const source = ac.createMediaStreamSource(stream);
     const analyser = ac.createAnalyser();
     analyser.fftSize = 2048;
-    ac.createMediaStreamSource(stream).connect(analyser);
-    mic = { stream, analyser, buf: new Float32Array(analyser.fftSize), last: 0, raf: 0 };
+    source.connect(analyser);
+    for (const track of stream.getTracks()) track.addEventListener("ended", stopMic, { once: true });
+    mic = { stream, source, analyser, buf: new Float32Array(analyser.fftSize), last: 0, raf: 0 };
     el.mic.textContent = "Stop microphone";
     el.mic.setAttribute("aria-pressed", "true");
     el.tuner.classList.add("live");
     mic.raf = requestAnimationFrame(listen);
   } catch {
     setStatus("The microphone is blocked or unavailable. Allow it for this page and try again.", "error");
+  } finally {
+    starting = false;
+    el.mic.disabled = false;
   }
 }
 
-function stopMic(): void {
+export function stopMic(): void {
   if (!mic) return;
   cancelAnimationFrame(mic.raf);
+  mic.source.disconnect();
+  mic.analyser.disconnect();
   mic.stream.getTracks().forEach((t) => t.stop());
   mic = null;
   el.mic.textContent = "Start microphone";
@@ -43,6 +65,7 @@ function stopMic(): void {
   el.tuner.classList.remove("live", "in-tune");
   el.tunerYou.textContent = "–";
   el.tunerCents.textContent = "";
+  el.tunerNeedle.style.left = "50%";
 }
 
 function listen(now: number): void {

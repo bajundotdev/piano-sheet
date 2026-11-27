@@ -1,4 +1,9 @@
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
 
 /** fetch + JSON with FastAPI's `detail` turned into a readable message. */
 export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
