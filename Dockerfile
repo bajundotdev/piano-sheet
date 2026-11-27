@@ -83,8 +83,9 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0 UV_PROJECT_ENVIRONMENT=/opt/venv \
     uv sync --locked --only-dev --inexact
-COPY pyproject.toml ./
+COPY pyproject.toml compose.yaml .env.example ./
+COPY rog ./rog
 COPY tests ./tests
-RUN python -m compileall -q tests
+RUN python -m compileall -q rog tests
 USER piano
 CMD ["pytest", "-p", "no:cacheprovider"]

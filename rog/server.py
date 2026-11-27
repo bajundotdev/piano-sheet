@@ -409,8 +409,8 @@ def _enrich_scan_annotations(scan_path: Path, xml_path: Path) -> dict[str, Any]:
     except ImportError:
         return _standalone_vlm_enrich(scan_path, xml_path, ollama_url, ollama_model)
     except Exception as exc:
-        log.warning("Annotation enrichment skipped due to error: %s", exc)
-        return {"pages": 1, "added": 0, "annotations": []}
+        log.warning("Primary annotation enrichment failed (%s); trying VLM fallback", exc)
+        return _standalone_vlm_enrich(scan_path, xml_path, ollama_url, ollama_model)
 
 
 # ---------- GPU Neural Expressive Piano Phrasing Engine ----------

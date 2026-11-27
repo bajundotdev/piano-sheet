@@ -11,6 +11,7 @@
 #   ./rog/deploy.sh               # rsync + docker compose up -d --build + health check
 #   ./rog/deploy.sh --check       # read-only SSH/GPU/Docker pre-flight check (changes nothing)
 #   ./rog/deploy.sh --bootstrap   # install docker-compose-v2 + nvidia-container-toolkit on Ubuntu first, then deploy
+#   ./rog/deploy.sh --user-service # non-root user-space uv + CUDA venv + host Ollama + systemd --user service on :8090
 
 set -euo pipefail
 
@@ -29,6 +30,9 @@ if [[ "${1:-}" == "--check" ]]; then
   MODE="check"
 elif [[ "${1:-}" == "--bootstrap" ]]; then
   MODE="bootstrap"
+elif [[ "${1:-}" == "--user-service" ]]; then
+  MODE="user-service"
+  OLLAMA_MODEL="${USER_SERVICE_OLLAMA_MODEL:-qwen2.5vl:3b}"
 fi
 
 echo "==> Connecting to ROG GPU host: ${ROG_HOST} (port ${ROG_AI_PORT})"
@@ -54,6 +58,66 @@ if [[ "${MODE}" == "check" ]]; then
   '
   exit 0
 fi
+
+if [[ "${MODE}" == "user-service" ]]; then
+  echo "==> Syncing rog/ and app/ to ${ROG_HOST}:${ROG_DIR} (non-root user-space CUDA mode) ..."
+  ssh -o BatchMode=yes "${ROG_HOST}" "mkdir -p ${ROG_DIR}/rog ${ROG_DIR}/app"
+  rsync -az --delete \
+    --exclude '__pycache__/' \
+    --exclude '*.pyc' \
+    --exclude '.pytest_cache/' \
+    "${REPO_ROOT}/rog/" "${ROG_HOST}:${ROG_DIR}/rog/"
+  rsync -az --delete \
+    --exclude '__pycache__/' \
+    --exclude '*.pyc' \
+    "${REPO_ROOT}/app/" "${ROG_HOST}:${ROG_DIR}/app/"
+
+  echo "==> Provisioning user-space uv Python 3.12 + CUDA venv + Ollama ${OLLAMA_MODEL} + systemd --user on ${ROG_HOST}:${ROG_AI_PORT} ..."
+  ssh -o BatchMode=yes "${ROG_HOST}" "
+    set -euo pipefail
+    export PATH=\"\$HOME/.local/bin:/usr/local/bin:\$PATH\"
+    if ! command -v uv >/dev/null 2>&1; then
+      curl -LsSf https://astral.sh/uv/install.sh | sh
+      export PATH=\"\$HOME/.local/bin:\$PATH\"
+    fi
+    cd ${ROG_DIR}
+    uv python install 3.12
+    uv venv .venv --python 3.12 --allow-existing
+    uv pip install --python .venv/bin/python --index-url https://download.pytorch.org/whl/cu124 'torch>=2.5'
+    uv pip install --python .venv/bin/python -r rog/pyproject.toml 'nvidia-cudnn-cu12' 'nvidia-cublas-cu12' 'nvidia-cuda-runtime-cu12'
+    .venv/bin/python -c \"import pathlib, homr.transformer.configs as c; p = pathlib.Path(c.__file__); p.write_text(p.read_text().replace('pytorch_model_566-ccd1cb311c368b5711dd238d2464c615397a3f2b', 'pytorch_model_617-b37c78a93962ecd3b4d64c17c1e4e9452e695497'))\"
+    .venv/bin/homr --init
+    if command -v ollama >/dev/null 2>&1; then
+      ollama pull '${OLLAMA_MODEL}'
+    fi
+    SITE_NVIDIA=\$(.venv/bin/python -c 'import pathlib, site; sp=pathlib.Path(site.getsitepackages()[0])/\"nvidia\"; print(\":\".join(str(p/\"lib\") for p in sorted(sp.glob(\"*\")) if (p/\"lib\").is_dir()))')
+    mkdir -p \"\$HOME/.config/systemd/user\"
+    cat > \"\$HOME/.config/systemd/user/sheet-piano-rog.service\" <<UNIT
+[Unit]
+Description=Sheet Piano ROG CUDA GPU AI Worker
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/sheet-piano-rog
+Environment=PYTHONPATH=%h/sheet-piano-rog
+Environment=OLLAMA_URL=http://127.0.0.1:11434
+Environment=OLLAMA_MODEL=${OLLAMA_MODEL}
+Environment=ROG_AI_TOKEN=${ROG_AI_TOKEN}
+Environment=LD_LIBRARY_PATH=\${SITE_NVIDIA}
+ExecStart=%h/sheet-piano-rog/.venv/bin/uvicorn rog.server:app --host 0.0.0.0 --port ${ROG_AI_PORT}
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+UNIT
+    loginctl enable-linger \"\$USER\" 2>/dev/null || true
+    systemctl --user daemon-reload
+    systemctl --user enable --now sheet-piano-rog.service
+    systemctl --user restart sheet-piano-rog.service
+  "
+else
 
 if [[ "${MODE}" == "bootstrap" ]]; then
   echo "==> Bootstrapping docker-compose-v2 & nvidia-container-toolkit on ${ROG_HOST}..."
@@ -110,6 +174,7 @@ else
     ROG_AI_PORT='${ROG_AI_PORT}' ROG_AI_TOKEN='${ROG_AI_TOKEN}' OLLAMA_MODEL='${OLLAMA_MODEL}' \
       docker compose up -d --build
   "
+fi
 fi
 
 echo "==> Waiting for http://${ROG_HOST}:${ROG_AI_PORT}/health ..."
