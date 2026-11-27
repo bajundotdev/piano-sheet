@@ -10,6 +10,7 @@ import { setTarget } from "./tuner";
 const TEMPO_STEPS = [50, 60, 70, 75, 80, 85, 90, 95, 100, 105, 110, 120, 135, 150, 175];
 let rate = 100;
 let scrubbing = false;
+let rafId = 0;
 
 const fmt = (s: number): string => {
   if (!Number.isFinite(s)) s = 0;
@@ -65,7 +66,20 @@ export function initPlayer(): void {
     }
     setStatus(msg, "error");
   });
-  el.audio.addEventListener("ended", () => showPlaying(false));
+  el.audio.addEventListener("play", () => {
+    showPlaying(true);
+    startLoop();
+  });
+  el.audio.addEventListener("pause", () => {
+    stopLoop();
+    showPlaying(false);
+    tick();
+  });
+  el.audio.addEventListener("ended", () => {
+    stopLoop();
+    showPlaying(false);
+    tick(true);
+  });
 
   el.play.addEventListener("click", () => (el.audio.paused ? play() : pause()));
   el.restart.addEventListener("click", () => {
@@ -79,7 +93,12 @@ export function initPlayer(): void {
     if (el.audio.duration) el.audio.currentTime = (Number(el.scrub.value) / 1000) * el.audio.duration;
     tick(true);
   });
-  el.scrub.addEventListener("change", () => (scrubbing = false));
+  const stopScrub = () => {
+    scrubbing = false;
+  };
+  el.scrub.addEventListener("change", stopScrub);
+  el.scrub.addEventListener("pointerup", stopScrub);
+  el.scrub.addEventListener("blur", stopScrub);
   el.tempoDown.addEventListener("click", () => stepTempo(-1));
   el.tempoUp.addEventListener("click", () => stepTempo(1));
   showTempo();
@@ -106,6 +125,10 @@ export function initPlayer(): void {
 
 export function usePiano(reload = true): void {
   pause();
+  if (state.recordingUrl) {
+    URL.revokeObjectURL(state.recordingUrl);
+    state.recordingUrl = null;
+  }
   state.source = "piano";
   el.sourceLabel.textContent = "Grand piano, rendered from the score";
   el.sourcePiano.hidden = true;
@@ -119,15 +142,27 @@ function showPlaying(on: boolean): void {
   el.play.querySelector(".i-pause")?.classList.toggle("hidden", !on);
 }
 
+function startLoop(): void {
+  cancelAnimationFrame(rafId);
+  rafId = requestAnimationFrame(loop);
+}
+
+function stopLoop(): void {
+  cancelAnimationFrame(rafId);
+  rafId = 0;
+}
+
 export function play(): void {
   if (!state.audioReady) return;
-  void el.audio.play();
-  showPlaying(true);
-  requestAnimationFrame(loop);
+  el.audio.play().catch(() => {
+    stopLoop();
+    showPlaying(false);
+  });
 }
 
 export function pause(): void {
   el.audio.pause();
+  stopLoop();
   showPlaying(false);
 }
 
@@ -135,19 +170,22 @@ export const togglePlay = (): void => (el.audio.paused ? play() : pause());
 
 export function seekBy(seconds: number): void {
   if (!state.audioReady) return;
-  el.audio.currentTime = Math.max(0, el.audio.currentTime + seconds);
+  const max = Number.isFinite(el.audio.duration) ? el.audio.duration : Infinity;
+  el.audio.currentTime = Math.min(max, Math.max(0, el.audio.currentTime + seconds));
   tick(true);
 }
 
 export function seekTo(ms: number): void {
   if (!state.audioReady) return;
-  el.audio.currentTime = ms / 1000 + 0.001;
+  const max = Number.isFinite(el.audio.duration) ? el.audio.duration : Infinity;
+  el.audio.currentTime = Math.min(max, Math.max(0, ms / 1000 + 0.001));
   tick(true);
 }
 
 function loop(): void {
   tick();
-  if (!el.audio.paused) requestAnimationFrame(loop);
+  if (!el.audio.paused) rafId = requestAnimationFrame(loop);
+  else rafId = 0;
 }
 
 // ---------- tempo ----------

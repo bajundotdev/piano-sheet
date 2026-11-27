@@ -5,7 +5,7 @@ import { playNotes } from "./audition";
 import { el, h, setStatus, statusIs } from "./dom";
 import { activeKeyList, markRange, paintKeys } from "./keyboard";
 import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "./music";
-import { pause, seekTo, setAudio, showNowPlaying, showTempo, tick, usePiano } from "./player";
+import { pause, seekTo, setAudio, showMeasure, showNowPlaying, showTempo, tick, usePiano } from "./player";
 import {
   assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, mixQuery, mutedList, state,
 } from "./state";
@@ -41,7 +41,12 @@ export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {})
   document.title = `${meta.name} · Sheet Piano`;
   el.facts.textContent = meta.origin === "omr" ? "Read from a scan with homr. Check it against the original." : "";
   el.tabAbc.hidden = meta.format !== "abc";
-  if (meta.format === "abc") el.editor.value = (await api<{ text: string }>(`/api/scores/${meta.id}/text`)).text;
+  if (meta.format === "abc") {
+    el.editor.value = (await api<{ text: string }>(`/api/scores/${meta.id}/text`)).text;
+  } else {
+    el.editor.value = "";
+    if (el.tabAbc.getAttribute("aria-selected") === "true") document.getElementById("tab-parts")?.click();
+  }
   el.exportBtn.disabled = false;
   await render({ newScore: true });
   void loadInfo();
@@ -53,7 +58,16 @@ export async function loadInfo(): Promise<void> {
   const info = await api<ScoreInfo>(`/api/scores/${id}/info`).catch((): ScoreInfo => ({}));
   if (id !== state.id) return;
   state.info = info;
-  if (info.title && state.meta.origin === "omr") el.title.textContent = info.title;
+  applyInfo();
+}
+
+function applyInfo(): void {
+  const info = state.info;
+  if (!info || !state.meta) return;
+  if (info.title && state.meta.origin === "omr") {
+    el.title.textContent = info.title;
+    document.title = `${info.title} · Sheet Piano`;
+  }
   const facts: string[] = [];
   if (info.composer) facts.push(info.composer);
   if (info.key) facts.push(keyAfterTranspose(info.key, state.transpose));
@@ -69,10 +83,20 @@ export async function loadInfo(): Promise<void> {
 
 // ---------- engraving ----------
 
-export async function render({ newScore = false } = {}): Promise<void> {
+let renderAbort: AbortController | null = null;
+let lastRenderWidth = 0;
+let pendingResizeRender = false;
+
+export async function render({ newScore = false, reloadAudio = true } = {}): Promise<void> {
   if (!state.id) return;
+  renderAbort?.abort();
+  const ctrl = new AbortController();
+  renderAbort = ctrl;
   const seq = ++state.renderSeq;
-  const width = Math.max(300, el.score.clientWidth - 56);
+  const containerWidth = el.score.clientWidth;
+  lastRenderWidth = containerWidth;
+  pendingResizeRender = false;
+  const width = Math.max(300, containerWidth - 56);
   const params = new URLSearchParams({
     transpose: String(state.transpose),
     width: String(Math.round((width * 100) / state.zoom)),
@@ -81,12 +105,18 @@ export async function render({ newScore = false } = {}): Promise<void> {
   const clefs = Object.entries(state.clefs).map(([n, c]) => `${n}:${c}`).join(",");
   if (clefs) params.set("clefs", clefs);
   try {
-    const r = await api<Rendered>(`/api/scores/${state.id}/render?${params}`);
+    const r = await api<Rendered>(`/api/scores/${state.id}/render?${params}`, { signal: ctrl.signal });
     if (seq !== state.renderSeq) return;
+    const scoreTitle = state.info?.title || state.meta?.name || "Engraved score";
     el.score.replaceChildren(
       ...r.pages.map((svg, i) => {
         const page = h("div", { class: `page${i ? " mt-4 border-t border-dashed border-line pt-4" : ""}` });
         page.innerHTML = svg; // Verovio's own SVG output for the user's own score (localhost tool)
+        const svgEl = page.querySelector("svg");
+        if (svgEl) {
+          svgEl.setAttribute("role", "img");
+          svgEl.setAttribute("aria-label", r.pages.length > 1 ? `${scoreTitle}, page ${i + 1} of ${r.pages.length}` : scoreTitle);
+        }
         return page;
       }),
     );
@@ -94,12 +124,13 @@ export async function render({ newScore = false } = {}): Promise<void> {
     if (newScore) buildParts();
     dimMutedStaves();
     if (!statusIs("busy", "SoundFont")) setStatus("");
-    if (state.source === "piano") setAudio();
+    if (state.source === "piano" && reloadAudio) setAudio();
     else tick(true);
     state.pageCount = r.pages.length;
     setExports();
   } catch (e) {
-    if (seq === state.renderSeq) setStatus((e as Error).message, "error");
+    if (e instanceof DOMException && e.name === "AbortError") return;
+    if (seq === state.renderSeq) setStatus(e instanceof Error ? e.message : String(e), "error");
   }
 }
 
@@ -112,9 +143,26 @@ function indexScore(r: Rendered): void {
   state.offTime = new Map();
   state.nodes = new Map();
   state.measureNo = new Map();
+  const open = new Map<string, number>();
+  const notes: typeof state.notes = [];
   for (const entry of r.timemap) {
-    for (const id of entry.on ?? []) if (!state.onTime.has(id)) state.onTime.set(id, entry.tstamp);
-    for (const id of entry.off ?? []) if (!state.offTime.has(id)) state.offTime.set(id, entry.tstamp);
+    for (const id of entry.off ?? []) {
+      if (!state.offTime.has(id)) state.offTime.set(id, entry.tstamp);
+      const on = open.get(id);
+      if (on != null) {
+        open.delete(id);
+        const pitch = r.pitches[id] ?? -1;
+        if (pitch >= 0) notes.push({ on, off: entry.tstamp, pitch, staff: r.noteStaff[id] ?? 1 });
+      }
+    }
+    for (const id of entry.on ?? []) {
+      if (!state.onTime.has(id)) state.onTime.set(id, entry.tstamp);
+      open.set(id, entry.tstamp);
+    }
+  }
+  for (const [id, on] of open) {
+    const pitch = r.pitches[id] ?? -1;
+    if (pitch >= 0) notes.push({ on, off: on + 400, pitch, staff: r.noteStaff[id] ?? 1 });
   }
   for (const node of el.score.querySelectorAll<HTMLElement | SVGElement>("[data-id]")) {
     const id = node.dataset.id;
@@ -123,10 +171,7 @@ function indexScore(r: Rendered): void {
   el.score.querySelectorAll<SVGGElement>("g.measure").forEach((m, i) => {
     if (m.dataset.id) state.measureNo.set(m.dataset.id, Number(m.dataset.n) || i + 1);
   });
-  state.notes = [...state.onTime]
-    .map(([id, on]) => ({ on, off: state.offTime.get(id) ?? on + 400, pitch: state.pitches[id] ?? -1, staff: state.noteStaff[id] ?? 1 }))
-    .filter((n) => n.pitch >= 0)
-    .sort((a, b) => a.on - b.on);
+  state.notes = notes.sort((a, b) => a.on - b.on);
   assignColours();
   state.active.clear();
   state.activeIdx = -1;
@@ -161,7 +206,7 @@ function buildParts(): void {
       clef.addEventListener("change", () => {
         state.clefs[s.n] = clef.value;
         el.clefLayout.value = "";
-        void render();
+        void render({ reloadAudio: false });
       });
       const toggle = (label: string, title: string, onClick: () => void) => {
         const b = h("button", { type: "button", class: "chip h-8 w-8 justify-center px-0 text-xs", title, textContent: label });
@@ -256,10 +301,25 @@ export function initParts(): void {
       const select = li.querySelector("select");
       if (select) select.value = state.clefs[n] ?? state.staves.find((s) => s.n === n)?.clef ?? "treble";
     }
-    void render();
+    void render({ reloadAudio: false });
   });
   el.tunerStaff.addEventListener("change", showNowPlaying);
   el.score.addEventListener("click", onScoreClick);
+
+  const resizeRender = debounce(() => {
+    if (!state.id) return;
+    if (el.audio.paused) void render({ reloadAudio: false });
+    else pendingResizeRender = true;
+  }, 220);
+  new ResizeObserver(() => {
+    if (!state.id) return;
+    if (state.currentMeasure) showMeasure(state.currentMeasure);
+    const w = el.score.clientWidth;
+    if (w > 0 && Math.abs(w - lastRenderWidth) > 32) resizeRender();
+  }).observe(el.score);
+  el.audio.addEventListener("pause", () => {
+    if (pendingResizeRender && state.id) void render({ reloadAudio: false });
+  });
 }
 
 // ---------- transpose and key ----------
@@ -272,8 +332,8 @@ export function setTranspose(v: number): void {
   state.transpose = Math.max(-12, Math.min(12, v));
   showTranspose();
   pause();
+  applyInfo();
   void render();
-  void loadInfo();
 }
 
 function buildKeySelect(): void {
@@ -296,7 +356,7 @@ export function setZoom(z: number): void {
   el.zoomVal.value = `${Math.round((state.zoom / 40) * 100)}%`;
   rerender();
 }
-const rerender = debounce(() => void render(), 200);
+const rerender = debounce(() => void render({ reloadAudio: false }), 200);
 
 // ---------- hearing notes from the sheet ----------
 
@@ -375,11 +435,13 @@ export function setExports(): void {
 
 function downloadSvgs(): void {
   const name = state.meta?.name ?? "score";
+  const serializer = new XMLSerializer();
   el.score.querySelectorAll(".page svg").forEach((svg, i, all) => {
     const clone = svg.cloneNode(true) as SVGElement;
+    if (!clone.getAttribute("xmlns")) clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
     clone.querySelectorAll(".playing, .heard, .muted").forEach((n) => n.classList.remove("playing", "heard", "muted"));
     const a = h("a", {
-      href: URL.createObjectURL(new Blob([clone.outerHTML], { type: "image/svg+xml" })),
+      href: URL.createObjectURL(new Blob([serializer.serializeToString(clone)], { type: "image/svg+xml;charset=utf-8" })),
       download: `${name}${all.length > 1 ? `_page_${i + 1}` : ""}.svg`,
     });
     a.click();

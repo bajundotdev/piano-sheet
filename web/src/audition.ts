@@ -11,6 +11,7 @@ export function audioCtx(): AudioContext {
 }
 
 function noteBuffer(pitch: number): Promise<AudioBuffer> {
+  if (pitch < 21 || pitch > 108) return Promise.reject(new RangeError(`pitch ${pitch}`));
   let b = buffers.get(pitch);
   if (!b) {
     b = fetch(`/api/note/${pitch}.wav`)
@@ -32,7 +33,10 @@ function noteBuffer(pitch: number): Promise<AudioBuffer> {
 export async function playNotes(pitches: number[], seconds = 0.9): Promise<void> {
   if (!pitches.length) return;
   const ac = audioCtx();
-  const loaded = await Promise.all(pitches.map((p) => noteBuffer(p).catch(() => null)));
+  const [loaded] = await Promise.all([
+    Promise.all(pitches.map((p) => noteBuffer(p).catch(() => null))),
+    ac.state === "suspended" ? ac.resume().catch(() => undefined) : undefined,
+  ]);
   const t = ac.currentTime + 0.01;
   const level = Math.min(0.9, 1.6 / Math.sqrt(pitches.length + 1));
   for (const buf of loaded) {
@@ -44,6 +48,10 @@ export async function playNotes(pitches: number[], seconds = 0.9): Promise<void>
     g.gain.setValueAtTime(level, t + seconds);
     g.gain.exponentialRampToValueAtTime(0.0001, t + seconds + 0.35);
     src.connect(g).connect(ac.destination);
+    src.addEventListener("ended", () => {
+      src.disconnect();
+      g.disconnect();
+    }, { once: true });
     src.start(t);
     src.stop(t + seconds + 0.4);
   }

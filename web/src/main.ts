@@ -3,14 +3,14 @@ import "./style.css";
 import { api, postJson } from "./api";
 import { audioCtx } from "./audition";
 import { el, h, setStatus, statusIs } from "./dom";
-import { buildKeyboard, setFalling, setKeyLabels } from "./keyboard";
+import { buildKeyboard, drawFalling, invalidatePalette, setFalling, setKeyLabels } from "./keyboard";
 import { NEW_ABC } from "./music";
 import { initPlayer, pause, seekBy, setAudio, showMeasure, togglePlay } from "./player";
 import {
   debounce, hear, initParts, loadInfo, loadScore, render, setTranspose, setZoom,
 } from "./score";
-import { state } from "./state";
-import { toggleMic } from "./tuner";
+import { audibleStaff, state } from "./state";
+import { stopMic, toggleMic } from "./tuner";
 import type { Health, Sample, ScoreMeta } from "./types";
 
 const store = {
@@ -24,23 +24,48 @@ const store = {
 
 // ---------- menus: popovers placed under (or, in the dock, above) the button that opened them ----------
 
+function findInvoker(menu: HTMLElement, e?: ToggleEvent): HTMLElement | null {
+  const src = (e as { source?: Element | null } | undefined)?.source;
+  if (src instanceof HTMLElement) return src;
+  return document.querySelector<HTMLElement>(`[popovertarget="${menu.id}"][data-last]`)
+    ?? document.querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`);
+}
+
+function placeMenu(menu: HTMLElement, invoker: HTMLElement): boolean {
+  const r = invoker.getBoundingClientRect();
+  if (!r.width && !r.height) {
+    menu.hidePopover();
+    return false;
+  }
+  const m = menu.getBoundingClientRect();
+  const above = r.top > innerHeight / 2;
+  const left = Math.max(8, Math.min(r.left, innerWidth - m.width - 8));
+  menu.style.left = `${left}px`;
+  menu.style.top = above ? `${Math.max(8, r.top - m.height - 6)}px` : `${r.bottom + 6}px`;
+  return true;
+}
+
 function initMenus(): void {
-  for (const menu of document.querySelectorAll<HTMLElement>("[popover]")) {
-    menu.addEventListener("toggle", (e) => {
-      const open = (e as ToggleEvent).newState === "open";
-      const invoker = document.querySelector<HTMLElement>(`[popovertarget="${menu.id}"][data-last]`)
-        ?? document.querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`);
+  const menus = [...document.querySelectorAll<HTMLElement>("[popover]")];
+  for (const menu of menus) {
+    menu.addEventListener("toggle", (ev) => {
+      const e = ev as ToggleEvent;
+      const open = e.newState === "open";
+      const invoker = findInvoker(menu, e);
       invoker?.setAttribute("aria-expanded", String(open));
       if (!open || !invoker) return;
-      const r = invoker.getBoundingClientRect();
-      const m = menu.getBoundingClientRect();
-      const above = r.top > innerHeight / 2;
-      const left = Math.max(8, Math.min(r.left, innerWidth - m.width - 8));
-      menu.style.left = `${left}px`;
-      menu.style.top = above ? `${Math.max(8, r.top - m.height - 6)}px` : `${r.bottom + 6}px`;
-      menu.querySelector<HTMLElement>("button, a, input, select")?.focus({ preventScroll: true });
+      if (placeMenu(menu, invoker)) {
+        menu.querySelector<HTMLElement>("button, a, input, select")?.focus({ preventScroll: true });
+      }
     });
   }
+  addEventListener("resize", () => {
+    for (const menu of menus) {
+      if (!menu.matches(":popover-open")) continue;
+      const invoker = findInvoker(menu);
+      if (invoker) placeMenu(menu, invoker);
+    }
+  });
   document.addEventListener("click", (e) => {
     const b = (e.target as Element).closest<HTMLElement>("[popovertarget]");
     if (!b) return;
@@ -63,18 +88,18 @@ function setSidebar(open: boolean, remember = true): void {
   el.sidebar.hidden = !open;
   el.sidebarBtn.setAttribute("aria-pressed", String(open));
   if (remember && !narrow.matches) store.set("sidebar", open ? "1" : "0");
-  if (state.id && !narrow.matches) rerenderAfterLayout();
 }
-const rerenderAfterLayout = debounce(() => el.audio.paused && void render(), 250);
 
-function selectTab(name: string): void {
+function selectTab(name: string, remember = true): void {
+  const target = el.tabs.querySelector<HTMLElement>(`[role=tab][data-tab="${name}"]`);
+  const active = target && !target.hidden ? name : "parts";
   for (const t of el.tabs.querySelectorAll<HTMLElement>("[role=tab]")) {
-    const on = t.dataset.tab === name;
+    const on = t.dataset.tab === active;
     t.setAttribute("aria-selected", String(on));
     t.tabIndex = on ? 0 : -1;
   }
-  for (const p of el.sidebar.querySelectorAll<HTMLElement>("[role=tabpanel]")) p.hidden = p.dataset.panel !== name;
-  store.set("tab", name);
+  for (const p of el.sidebar.querySelectorAll<HTMLElement>("[role=tabpanel]")) p.hidden = p.dataset.panel !== active;
+  if (remember) store.set("tab", active);
 }
 
 function initSidebar(): void {
@@ -87,28 +112,46 @@ function initSidebar(): void {
     if (t?.dataset.tab) selectTab(t.dataset.tab);
   });
   el.tabs.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
     const tabs = [...el.tabs.querySelectorAll<HTMLElement>("[role=tab]:not([hidden])")];
+    if (!tabs.length) return;
+    e.preventDefault();
     const i = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
-    const next = tabs[(i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+    const nextIdx = e.key === "Home"
+      ? 0
+      : e.key === "End"
+        ? tabs.length - 1
+        : (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    const next = tabs[nextIdx];
     if (next?.dataset.tab) {
       selectTab(next.dataset.tab);
       next.focus();
     }
   });
-  selectTab(store.get("tab") ?? "parts");
+  selectTab(store.get("tab") ?? "parts", false);
   // Keep the mobile overlay panel above the dock
   new ResizeObserver(() => document.documentElement.style.setProperty("--dock-h", `${el.dock.offsetHeight}px`)).observe(el.dock);
 }
 
 // ---------- theme ----------
 
+function applyTheme(next: "light" | "dark"): void {
+  document.documentElement.dataset.theme = next;
+  invalidatePalette();
+  drawFalling(el.audio.currentTime * 1000, audibleStaff);
+  showMeasure(state.currentMeasure);
+}
+
 function initTheme(): void {
   el.themeBtn.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
     store.set("theme", next);
-    showMeasure(state.currentMeasure);
+    applyTheme(next);
+  });
+  const scheme = matchMedia("(prefers-color-scheme: dark)");
+  scheme.addEventListener("change", () => {
+    const saved = store.get("theme");
+    if (saved !== "dark" && saved !== "light") applyTheme(scheme.matches ? "dark" : "light");
   });
 }
 
@@ -225,8 +268,29 @@ function initFiles(): void {
     document.getElementById("menu-file")?.hidePopover();
     if (f) void upload(f);
   });
-  addEventListener("dragover", (e) => e.preventDefault());
+  let dragDepth = 0;
+  const hasFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files"));
+  addEventListener("dragenter", (e) => {
+    if (!hasFiles(e)) return;
+    dragDepth++;
+    el.score.classList.add("drop-target");
+  });
+  addEventListener("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  });
+  addEventListener("dragleave", (e) => {
+    if (!hasFiles(e)) return;
+    if (--dragDepth <= 0) {
+      dragDepth = 0;
+      el.score.classList.remove("drop-target");
+    }
+  });
   addEventListener("drop", (e) => {
+    dragDepth = 0;
+    el.score.classList.remove("drop-target");
+    if (!hasFiles(e)) return;
     e.preventDefault();
     const f = e.dataTransfer?.files[0];
     if (f) void upload(f);
@@ -287,13 +351,7 @@ function initShortcuts(): void {
     else if (e.key === "+" || e.key === "=") setZoom(state.zoom + 6);
     else if (e.key === "-") setZoom(state.zoom - 6);
   });
-  let lastWidth = el.score.clientWidth;
-  addEventListener("resize", debounce(() => {
-    if (Math.abs(el.score.clientWidth - lastWidth) > 40) {
-      lastWidth = el.score.clientWidth;
-      if (el.audio.paused) void render();
-    }
-  }, 300));
+  addEventListener("pagehide", stopMic);
 }
 
 // ---------- boot ----------

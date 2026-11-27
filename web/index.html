@@ -13,7 +13,9 @@
     // Apply the saved or system theme before first paint.
     try {
       const t = localStorage.getItem("theme");
-      document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      document.documentElement.dataset.theme = t === "dark" || t === "light"
+        ? t
+        : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     } catch { document.documentElement.dataset.theme = "light"; }
   </script>
   <script type="module" src="/src/main.ts"></script>
@@ -30,10 +32,10 @@
     </a>
 
     <nav class="flex items-center gap-0.5" aria-label="Main menu">
-      <button type="button" class="nav-btn" popovertarget="menu-file">File</button>
-      <button type="button" class="nav-btn" popovertarget="menu-samples">Samples</button>
-      <button type="button" class="nav-btn" popovertarget="menu-export" id="export-btn" disabled>Export</button>
-      <button type="button" class="nav-btn hidden md:inline-flex" popovertarget="menu-view">View</button>
+      <button type="button" class="nav-btn" popovertarget="menu-file" aria-expanded="false">File</button>
+      <button type="button" class="nav-btn" popovertarget="menu-samples" aria-expanded="false">Samples</button>
+      <button type="button" class="nav-btn" popovertarget="menu-export" id="export-btn" aria-expanded="false" disabled>Export</button>
+      <button type="button" class="nav-btn hidden md:inline-flex" popovertarget="menu-view" aria-expanded="false">View</button>
     </nav>
 
     <div class="mx-2 hidden min-w-0 flex-1 items-baseline gap-3 lg:flex">
@@ -110,16 +112,16 @@
     <!-- Side panel: sits beside the sheet only; the keyboard dock below keeps its full width -->
     <aside id="sidebar" class="flex w-[22rem] max-w-[90vw] shrink-0 flex-col border-l border-line bg-panel max-md:absolute max-md:top-14 max-md:right-0 max-md:bottom-[var(--dock-h,0px)] max-md:z-20 max-md:shadow-2xl" aria-label="Score tools">
       <div role="tablist" aria-label="Panels" class="flex gap-1 overflow-x-auto border-b border-line px-3 pt-3" id="tabs">
-        <button type="button" role="tab" class="tab" data-tab="parts" id="tab-parts">Parts</button>
-        <button type="button" role="tab" class="tab" data-tab="arrange">Arrange</button>
-        <button type="button" role="tab" class="tab" data-tab="practice">Practice</button>
-        <button type="button" role="tab" class="tab" data-tab="audio">Audio</button>
-        <button type="button" role="tab" class="tab" data-tab="abc" id="tab-abc">ABC</button>
+        <button type="button" role="tab" class="tab" data-tab="parts" id="tab-parts" aria-controls="panel-parts" aria-selected="true">Parts</button>
+        <button type="button" role="tab" class="tab" data-tab="arrange" id="tab-arrange" aria-controls="panel-arrange" aria-selected="false" tabindex="-1">Arrange</button>
+        <button type="button" role="tab" class="tab" data-tab="practice" id="tab-practice" aria-controls="panel-practice" aria-selected="false" tabindex="-1">Practice</button>
+        <button type="button" role="tab" class="tab" data-tab="audio" id="tab-audio" aria-controls="panel-audio" aria-selected="false" tabindex="-1">Audio</button>
+        <button type="button" role="tab" class="tab" data-tab="abc" id="tab-abc" aria-controls="panel-abc" aria-selected="false" tabindex="-1" hidden>ABC</button>
       </div>
 
       <div class="min-h-0 flex-1 overflow-y-auto p-4">
         <!-- Parts -->
-        <section role="tabpanel" data-panel="parts" class="space-y-4">
+        <section role="tabpanel" id="panel-parts" aria-labelledby="tab-parts" data-panel="parts" class="space-y-4">
           <p id="parts-empty" class="text-sm text-ink-soft">Open a score with more than one part to mute, solo or re-clef them.</p>
           <div id="parts-tools" class="space-y-4" hidden>
             <div class="flex flex-wrap gap-2" id="part-presets" role="group" aria-label="Play groups of parts">
@@ -143,7 +145,7 @@
         </section>
 
         <!-- Arrange -->
-        <section role="tabpanel" data-panel="arrange" class="space-y-5" hidden>
+        <section role="tabpanel" id="panel-arrange" aria-labelledby="tab-arrange" data-panel="arrange" class="space-y-5" hidden>
           <div class="space-y-1.5">
             <span class="field-label" id="transpose-label">Transpose</span>
             <div class="flex items-center gap-2" role="group" aria-labelledby="transpose-label">
@@ -164,7 +166,7 @@
         </section>
 
         <!-- Practice -->
-        <section role="tabpanel" data-panel="practice" class="space-y-4" hidden>
+        <section role="tabpanel" id="panel-practice" aria-labelledby="tab-practice" data-panel="practice" class="space-y-4" hidden>
           <label class="block space-y-1.5">
             <span class="field-label">Sing against</span>
             <select id="tuner-staff" class="select"><option value="auto">Highest sounding note</option></select>
@@ -181,7 +183,7 @@
         </section>
 
         <!-- Audio -->
-        <section role="tabpanel" data-panel="audio" class="space-y-4" hidden>
+        <section role="tabpanel" id="panel-audio" aria-labelledby="tab-audio" data-panel="audio" class="space-y-4" hidden>
           <div class="rounded-xl border border-line p-4">
             <p class="field-label">Playing</p>
             <p id="source-label" class="mt-1 font-semibold">Grand piano, rendered from the score</p>
@@ -197,7 +199,7 @@
         </section>
 
         <!-- ABC editor -->
-        <section role="tabpanel" data-panel="abc" class="flex h-full flex-col gap-2" hidden>
+        <section role="tabpanel" id="panel-abc" aria-labelledby="tab-abc" data-panel="abc" class="flex h-full flex-col gap-2" hidden>
           <textarea id="editor" spellcheck="false" aria-label="ABC notation" class="min-h-80 flex-1 resize-none rounded-xl border border-line bg-canvas p-3 font-mono text-[13px] leading-relaxed text-ink"></textarea>
           <p class="text-xs text-ink-soft">The sheet redraws as you type.</p>
         </section>
@@ -233,7 +235,7 @@
             <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>
           </button>
         </div>
-        <button type="button" class="icon-btn" popovertarget="menu-keys" aria-label="Keyboard display options" title="Keyboard display">
+        <button type="button" class="icon-btn" popovertarget="menu-keys" aria-expanded="false" aria-label="Keyboard display options" title="Keyboard display">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>
         </button>
         <button type="button" class="icon-btn" id="keys-btn" aria-pressed="true" aria-controls="keyboard" aria-label="Show or hide the keyboard" title="Keyboard (K)">
@@ -261,7 +263,7 @@
         </p>
       </div>
       <div class="h-24 border-t-2 border-danger/70 px-1 pb-1 sm:h-28">
-        <div class="keys" id="keys" title="Click a key to hear it"></div>
+        <div class="keys" id="keys" role="group" aria-label="Piano keyboard, A0 to C8" title="Click a key to hear it"></div>
       </div>
     </div>
   </footer>

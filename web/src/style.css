@@ -29,15 +29,22 @@
   --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
 }
 
-[data-theme="dark"] {
-  --color-canvas: #16141e;
-  --color-panel: #201d2b;
-  --color-line: #332f43;
-  --color-ink: #ece9f6;
-  --color-ink-soft: #a6a1bb;
-  --color-accent: #a68bf0;
-  --color-accent-strong: #c2adff;
-  --color-accent-soft: #2f2747;
+@layer theme {
+  :root {
+    color-scheme: light;
+  }
+
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --color-canvas: #16141e;
+    --color-panel: #201d2b;
+    --color-line: #332f43;
+    --color-ink: #ece9f6;
+    --color-ink-soft: #a6a1bb;
+    --color-accent: #a68bf0;
+    --color-accent-strong: #c2adff;
+    --color-accent-soft: #2f2747;
+  }
 }
 
 @layer base {
@@ -99,8 +106,8 @@
 }
 
 /* ---------- engraved score (Verovio SVG) ---------- */
-.page svg { display: block; width: 100%; height: auto; }
 .page { position: relative; }
+.page svg { position: relative; z-index: 1; display: block; width: 100%; height: auto; }
 .page svg g.note, .page svg g.chord { cursor: pointer; }
 .page .playing, .page .playing * { fill: var(--color-accent) !important; stroke: var(--color-accent); }
 .page .playing.c1, .page .playing.c1 * { fill: var(--color-p1) !important; stroke: var(--color-p1); }
@@ -113,7 +120,7 @@
 
 /* Current-measure band, drawn behind the notes like a highlighter */
 .measure-band {
-  position: absolute; pointer-events: none; border-radius: 4px;
+  position: absolute; z-index: 0; pointer-events: none; border-radius: 4px;
   background: rgb(155 125 235 / .26);
 }
 
@@ -150,11 +157,9 @@
 .meter-needle { position: absolute; top: -4px; left: 50%; width: 3px; height: 16px; margin-left: -1.5px; border-radius: 2px; background: var(--color-ink); transition: left .08s linear; }
 .in-tune .meter-needle { background: var(--color-ok); }
 
-/* The bar highlight sits behind the engraving */
-.page svg { position: relative; z-index: 1; }
-.measure-band { z-index: 0; }
-
 /* The sheet is always white paper, so its empty-state chips stay light in dark mode too */
+#score { color-scheme: light; }
+#score.drop-target { outline: 2px dashed var(--color-accent); outline-offset: -6px; }
 #score .chip { background: #fff; color: #24212f; border-color: #e4e0f0; }
 #score .chip:hover { border-color: #7c5cd6; }
 
