@@ -93,6 +93,45 @@ def test_api_404_is_json_not_the_ui(client):
     assert r.headers["content-type"].startswith("application/json")
 
 
+def test_frontend_mount_and_cache_middleware_with_synthetic_ui(tmp_path):
+    from fastapi import FastAPI
+
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>Sheet Piano</title><script src='/assets/app-1a2b.js'></script>")
+    (dist / "assets" / "app-1a2b.js").write_text("console.log('ok');")
+
+    sub = FastAPI()
+    sub.add_middleware(main._CacheUIMiddleware)
+
+    @sub.get("/api/ping")
+    def ping() -> dict[str, bool]:
+        return {"ok": True}
+
+    main._mount_frontend(sub, dist)
+
+    with TestClient(sub) as c:
+        home = c.get("/")
+        assert home.status_code == 200
+        assert "<title>Sheet Piano</title>" in home.text
+        assert home.headers["cache-control"] == "no-cache"
+
+        asset = c.get("/assets/app-1a2b.js")
+        assert asset.status_code == 200
+        assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+        missing_asset = c.get("/assets/missing.js")
+        assert missing_asset.status_code == 404
+
+        api_ok = c.get("/api/ping")
+        assert api_ok.status_code == 200
+        assert "no-cache" not in api_ok.headers.get("cache-control", "")
+
+        api_404 = c.get("/api/missing")
+        assert api_404.status_code == 404
+        assert api_404.headers["content-type"].startswith("application/json")
+
+
 # ---------- creating and editing ----------
 
 
@@ -124,6 +163,32 @@ def test_upload_rejects_large_files(client, monkeypatch):
     monkeypatch.setattr(main, "MAX_UPLOAD_MB", 0)
     r = client.post("/api/scores/upload", files={"file": ("big.abc", b"X:1\nK:C\nC|]\n", "text/plain")})
     assert r.status_code == 413
+
+
+def test_upload_rejects_empty_files(client):
+    r = client.post("/api/scores/upload", files={"file": ("empty.abc", b"", "text/plain")})
+    assert r.status_code == 422
+
+
+def test_lifespan_sweeps_orphaned_part_files():
+    orphan_meta = main.SCORES_DIR / ".meta.json.deadbeef.part"
+    orphan_wav = main.NOTES_DIR / ".60.deadbeef.part.wav"
+    main.NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    orphan_meta.write_bytes(b"partial")
+    orphan_wav.write_bytes(b"partial")
+    main._sweep_temp_files()
+    assert not orphan_meta.exists()
+    assert not orphan_wav.exists()
+
+
+def test_weak_locks_preserve_identity_while_held_and_reclaim_when_idle():
+    import gc
+
+    held = main._lock("active-lock-key")
+    assert main._lock("active-lock-key") is held
+    del held
+    gc.collect()
+    assert "active-lock-key" not in main._locks
 
 
 def test_text_that_is_not_music_is_422(client):

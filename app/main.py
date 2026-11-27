@@ -5,21 +5,46 @@ import re
 import shutil
 import threading
 import uuid
+import weakref
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi import Path as Path_
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import abc, analysis, engrave, omr, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
-app = FastAPI(title="Sheet Piano", version="1.0.0")
+NOTES_DIR = SCORES_DIR.parent / "notes"
+
+
+def _sweep_temp_files() -> None:
+    for root in (SCORES_DIR, NOTES_DIR):
+        if root.is_dir():
+            for tmp in root.rglob("*.part*"):
+                if tmp.is_file() and (tmp.name.endswith(".part") or tmp.name.endswith(".part.wav")):
+                    tmp.unlink(missing_ok=True)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    SCORES_DIR.mkdir(parents=True, exist_ok=True)
+    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    _sweep_temp_files()
+    yield
+    _sweep_temp_files()
+
+
+app = FastAPI(title="Sheet Piano", version="1.0.0", lifespan=lifespan)
 SCORES_DIR.mkdir(parents=True, exist_ok=True)
 
-_locks: dict[str, threading.Lock] = {}
+_locks: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
 _locks_guard = threading.Lock()
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
 Transpose = Annotated[int, Query(ge=-24, le=24)]
@@ -27,7 +52,21 @@ Transpose = Annotated[int, Query(ge=-24, le=24)]
 
 def _lock(key: str) -> threading.Lock:
     with _locks_guard:
-        return _locks.setdefault(key, threading.Lock())
+        lock = _locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _locks[key] = lock
+        return lock
+
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _score_dir(score_id: str) -> Path:
@@ -39,8 +78,8 @@ def _score_dir(score_id: str) -> Path:
     return d
 
 
-def _meta(d: Path) -> dict:
-    return json.loads((d / "meta.json").read_text())
+def _meta(d: Path) -> dict[str, Any]:
+    return json.loads((d / "meta.json").read_text(encoding="utf-8"))
 
 
 def _source(d: Path) -> Path:
@@ -54,7 +93,7 @@ def _notation(d: Path) -> Path:
         return src
     out = d / "cache_src.musicxml"
     with _lock(d.name + ":abc"):
-        if not out.exists() or out.stat().st_mtime < src.stat().st_mtime:
+        if not out.exists() or out.stat().st_mtime_ns < src.stat().st_mtime_ns:
             try:
                 abc.to_musicxml(src, out)
             except Exception as exc:
@@ -68,13 +107,19 @@ def _clear_cache(d: Path) -> None:
         f.unlink(missing_ok=True)
 
 
-def _create(name: str, ext: str, data: bytes, origin: str) -> dict:
+def _create(name: str, ext: str, data: bytes, origin: str) -> dict[str, Any]:
     score_id = uuid.uuid4().hex
     d = SCORES_DIR / score_id
     d.mkdir(parents=True)
     src = d / f"source{ext}"
     src.write_bytes(data)
-    meta = {"id": score_id, "name": name, "format": NOTATION_EXT.get(ext, ext.lstrip(".")), "origin": origin, "source": src.name}
+    meta: dict[str, Any] = {
+        "id": score_id,
+        "name": name,
+        "format": NOTATION_EXT.get(ext, ext.lstrip(".")),
+        "origin": origin,
+        "source": src.name,
+    }
     if ext in SCAN_EXT:
         try:
             xml = omr.scan_to_musicxml(src)
@@ -82,7 +127,7 @@ def _create(name: str, ext: str, data: bytes, origin: str) -> dict:
             shutil.rmtree(d, ignore_errors=True)
             raise HTTPException(422, str(exc)) from exc
         meta.update(format="musicxml", origin="omr", source=xml.name, scan=src.name)
-    (d / "meta.json").write_text(json.dumps(meta))
+    _write_bytes_atomic(d / "meta.json", json.dumps(meta).encode("utf-8"))
     return meta
 
 
@@ -95,7 +140,7 @@ def _safe_name(filename: str | None) -> tuple[str, str]:
 
 
 @app.get("/api/health")
-def health() -> dict:
+def health() -> dict[str, Any]:
     return {
         "ok": True,
         "soundfont": {"ready": synth.soundfont_ready(), "file": SOUNDFONT.name},
@@ -114,7 +159,7 @@ def _sample_title(f: Path) -> str:
 
 
 @app.get("/api/samples")
-def samples() -> list[dict]:
+def samples() -> list[dict[str, str]]:
     return [
         {"file": f.name, "name": _sample_title(f), "format": NOTATION_EXT[f.suffix.lower()]}
         for f in sorted(SAMPLES_DIR.glob("*"))
@@ -123,7 +168,7 @@ def samples() -> list[dict]:
 
 
 @app.post("/api/samples/{file}")
-def open_sample(file: str) -> dict:
+def open_sample(file: str) -> dict[str, Any]:
     f = (SAMPLES_DIR / file).resolve()
     if f.parent != SAMPLES_DIR.resolve() or not f.is_file() or f.suffix.lower() not in NOTATION_EXT:
         raise HTTPException(404, "Unknown sample")
@@ -131,14 +176,27 @@ def open_sample(file: str) -> dict:
 
 
 @app.post("/api/scores/upload")
-def upload(file: Annotated[UploadFile, File()]) -> dict:
-    name, ext = _safe_name(file.filename)
-    if ext not in NOTATION_EXT and ext not in SCAN_EXT:
-        raise HTTPException(415, f"Can't open {ext or 'files without an extension'}. Use MusicXML, MXL, ABC, MEI, PNG, JPG or PDF.")
-    data = file.file.read(MAX_UPLOAD_MB * 1024 * 1024 + 1)
-    if len(data) > MAX_UPLOAD_MB * 1024 * 1024:
-        raise HTTPException(413, f"File is larger than {MAX_UPLOAD_MB} MB.")
-    return _create(name, ext, data, "upload")
+def upload(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+    try:
+        name, ext = _safe_name(file.filename)
+        if ext not in NOTATION_EXT and ext not in SCAN_EXT:
+            raise HTTPException(
+                415,
+                f"Can't open {ext or 'files without an extension'}. Use MusicXML, MXL, ABC, MEI, Humdrum, PNG, JPG or PDF.",
+            )
+        max_bytes = MAX_UPLOAD_MB * 1024 * 1024
+        chunks: list[bytes] = []
+        total = 0
+        while chunk := file.file.read(1 << 20):
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(413, f"File is larger than {MAX_UPLOAD_MB} MB.")
+            chunks.append(chunk)
+        if total == 0:
+            raise HTTPException(422, "Uploaded file is empty.")
+        return _create(name, ext, b"".join(chunks), "upload")
+    finally:
+        file.file.close()
 
 
 class TextScore(BaseModel):
@@ -151,12 +209,12 @@ EXT_FOR = {"abc": ".abc", "musicxml": ".musicxml", "mei": ".mei", "humdrum": ".k
 
 
 @app.post("/api/scores/text")
-def create_text(body: TextScore) -> dict:
-    return _create(body.name[:120] or "Untitled", EXT_FOR[body.format], body.text.encode(), "editor")
+def create_text(body: TextScore) -> dict[str, Any]:
+    return _create(body.name[:120] or "Untitled", EXT_FOR[body.format], body.text.encode("utf-8"), "editor")
 
 
 @app.put("/api/scores/{score_id}/text")
-def update_text(score_id: str, body: TextScore) -> dict:
+def update_text(score_id: str, body: TextScore) -> dict[str, Any]:
     d = _score_dir(score_id)
     meta = _meta(d)
     if meta["origin"] == "omr":
@@ -164,17 +222,17 @@ def update_text(score_id: str, body: TextScore) -> dict:
     with _lock(score_id):
         old = d / meta["source"]
         new = d / f"source{EXT_FOR[body.format]}"
+        _write_bytes_atomic(new, body.text.encode("utf-8"))
+        meta.update(source=new.name, format=body.format, name=body.name[:120] or meta["name"])
+        _write_bytes_atomic(d / "meta.json", json.dumps(meta).encode("utf-8"))
         if old != new:
             old.unlink(missing_ok=True)
-        new.write_text(body.text, encoding="utf-8")
-        meta.update(source=new.name, format=body.format, name=body.name[:120] or meta["name"])
-        (d / "meta.json").write_text(json.dumps(meta))
         _clear_cache(d)
     return meta
 
 
 @app.get("/api/scores/{score_id}")
-def get_score(score_id: str) -> dict:
+def get_score(score_id: str) -> dict[str, Any]:
     return _meta(_score_dir(score_id))
 
 
@@ -194,7 +252,7 @@ def render(
     width: Annotated[int, Query(ge=300, le=60000)] = 2100,
     scale: Annotated[int, Query(ge=15, le=120)] = 40,
     clefs: Annotated[str, Query(max_length=400, description="per staff, e.g. 2:alto,3:tenor")] = "",
-) -> dict:
+) -> dict[str, Any]:
     d = _score_dir(score_id)
     try:
         return engrave.engrave(
@@ -205,7 +263,7 @@ def render(
 
 
 @app.get("/api/scores/{score_id}/info")
-def info(score_id: str) -> dict:
+def info(score_id: str) -> dict[str, Any]:
     d = _score_dir(score_id)
     try:
         return analysis.describe(_notation(d))
@@ -243,7 +301,7 @@ def _midi(d: Path, transpose: int, mute: frozenset[int] = frozenset()) -> Path:
     out = d / f"cache_{_mix_key(transpose, mute)}.mid"
     if not out.exists():
         try:
-            out.write_bytes(engrave.midi_bytes(_notation(d), transpose=transpose, mute=mute))
+            _write_bytes_atomic(out, engrave.midi_bytes(_notation(d), transpose=transpose, mute=mute))
         except engrave.EngraveError as exc:
             raise HTTPException(422, str(exc)) from exc
     return out
@@ -294,9 +352,6 @@ def musicxml(score_id: str, transpose: Transpose = 0) -> FileResponse:
     return FileResponse(out, media_type="application/vnd.recordare.musicxml+xml", filename=f"{meta['name']}.musicxml")
 
 
-NOTES_DIR = SCORES_DIR.parent / "notes"
-
-
 @app.get("/api/note/{pitch}.wav")
 def note(pitch: Annotated[int, Path_(ge=21, le=108)]) -> FileResponse:
     """One Salamander piano note (A0..C8) for auditioning notes, chords and keys. Rendered once, then cached."""
@@ -321,22 +376,47 @@ def scan(score_id: str) -> FileResponse:
     meta = _meta(d)
     if "scan" not in meta:
         raise HTTPException(404, "This score wasn't made from a scan.")
-    return FileResponse(d / meta["scan"])
+    scan_path = d / Path(meta["scan"]).name
+    if not scan_path.is_file():
+        raise HTTPException(404, "Scan file not found.")
+    return FileResponse(scan_path)
 
 
-@app.middleware("http")
-async def cache_ui(request, call_next):
-    # Vite puts a content hash in every /assets/ file name, so those never change: cache them for a year.
-    # index.html and the rest revalidate (ETag) so a rebuilt UI shows up on the next load.
-    response = await call_next(request)
-    path = request.url.path
-    if path.startswith("/assets/") and response.status_code == 200:
-        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    elif not path.startswith("/api/"):
-        response.headers.setdefault("Cache-Control", "no-cache")
-    return response
+class _CacheUIMiddleware:
+    """Pure ASGI cache header middleware: zero task/buffering overhead on /api/* streams."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        if path.startswith("/api/"):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_cache(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                if path.startswith("/assets/") and message["status"] == 200:
+                    headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                else:
+                    headers.setdefault("Cache-Control", "no-cache")
+            await send(message)
+
+        await self.app(scope, receive, send_with_cache)
 
 
-# Low-priority routes: API paths above always win. check_dir=False lets the API (and its tests) run
-# before the UI has been built.
-app.frontend("/", directory=WEB_DIR, check_dir=False)
+app.add_middleware(_CacheUIMiddleware)
+
+
+def _mount_frontend(target_app: FastAPI, directory: Path) -> None:
+    # Low-priority routes: API paths above always win. Mounted only when the built UI directory exists,
+    # avoiding Starlette StaticFiles.check_config() RuntimeError on 404s before `npm run build` has run.
+    if directory.is_dir():
+        target_app.frontend("/", directory=directory)
+
+
+_mount_frontend(app, WEB_DIR)

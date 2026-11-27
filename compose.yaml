@@ -2,6 +2,7 @@ name: sheet-piano
 
 x-image: &image
   image: sheet-piano:latest
+  init: true
   build:
     context: .
     target: runtime
@@ -37,6 +38,7 @@ services:
   # Test suite: docker compose --profile test run --rm test
   test:
     image: sheet-piano:test
+    init: true
     build:
       context: .
       target: test

@@ -126,3 +126,21 @@ def test_single_voice_abc_gets_lyrics(tmp_path):
     src.write_text("X:1\nT:One\nL:1/4\nK:C\nC D E F |]\nw: sing a-long now\n")
     out = abc.to_musicxml(src, tmp_path / "one.musicxml")
     assert lyrics(parts(out)[0]) == [("single", "sing"), ("begin", "a"), ("end", "long"), ("single", "now")]
+
+
+def test_to_musicxml_does_not_probe_local_file_paths(tmp_path):
+    # music21.converter.parse() treats strings matching existing files on disk as file paths;
+    # abc.to_musicxml uses converter.parseData() so user text never reads local files.
+    target = SAMPLES / "minuet-in-g.abc"
+    assert target.is_file()
+    src = tmp_path / "untrusted.abc"
+    src.write_text(str(target))
+    out = tmp_path / "out.musicxml"
+    try:
+        abc.to_musicxml(src, out)
+    except Exception:
+        return
+    # Even if music21 parses arbitrary characters as degenerate tokens, it must NOT have loaded Minuet in G.
+    root = ET.parse(out).getroot()
+    assert "Minuet" not in ET.tostring(root, encoding="unicode")
+    assert part_names(out) != ["Piano", None]

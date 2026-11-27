@@ -1,24 +1,32 @@
 """music21 helpers: score facts for the header and MusicXML export of ABC/MEI sources."""
 
+import uuid
 from pathlib import Path
+from typing import Any
 
 from music21 import converter, pitch
 
 
 def _parse(path: Path):
-    return converter.parse(str(path))
+    # forceSource=True skips music21's /tmp pickle cache so edited files are never stale.
+    parsed = converter.parseFile(path, forceSource=True)
+    return parsed.scores[0] if hasattr(parsed, "scores") and parsed.scores else parsed
 
 
-def describe(path: Path) -> dict:
+def _clean_meta(value: object) -> str | None:
+    # music21 fills blank metadata with placeholders ("Music21", "Music21 Fragment").
+    return None if not value or str(value).startswith("Music21") else str(value)
+
+
+def describe(path: Path) -> dict[str, Any]:
     score = _parse(path)
     md = score.metadata
-    # music21 fills blank metadata with placeholders ("Music21", "Music21 Fragment").
-    clean = lambda v: None if not v or str(v).startswith("Music21") else str(v)  # noqa: E731
-    info: dict = {
+    parts = list(score.parts) if hasattr(score, "parts") else []
+    info: dict[str, Any] = {
         # bestTitle: MusicXML often carries only a movement-title, which music21 doesn't put in .title.
-        "title": clean(md.bestTitle if md else None),
-        "composer": clean(md.composer if md else None),
-        "parts": len(score.parts) if hasattr(score, "parts") else 1,
+        "title": _clean_meta(md.bestTitle if md else None),
+        "composer": _clean_meta(md.composer if md else None),
+        "parts": len(parts) or 1,
     }
     try:
         k = score.analyze("key")
@@ -27,7 +35,10 @@ def describe(path: Path) -> dict:
         info["key"] = None
     ts = score.recurse().getElementsByClass("TimeSignature").first()
     info["time"] = ts.ratioString if ts else None
-    measures = score.parts[0].getElementsByClass("Measure") if hasattr(score, "parts") and score.parts else []
+    top = parts[0] if parts else score
+    measures = top.getElementsByClass("Measure")
+    if not measures and list(top.recurse().notesAndRests):
+        measures = top.makeMeasures(inPlace=False).getElementsByClass("Measure")
     info["measures"] = len(measures)
     pitches = [p for p in score.pitches if isinstance(p, pitch.Pitch)]
     if pitches:
@@ -42,5 +53,11 @@ def to_musicxml(path: Path, out: Path, transpose: int = 0) -> Path:
     score = _parse(path)
     if transpose:
         score = score.transpose(transpose)
-    score.write("musicxml", fp=str(out))
+    tmp = out.with_name(f".{out.stem}.{uuid.uuid4().hex}.musicxml")
+    try:
+        score.write("musicxml", fp=tmp)
+        tmp.replace(out)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return out

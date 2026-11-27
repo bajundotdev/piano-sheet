@@ -123,7 +123,7 @@ def _staff_info(mei: str) -> tuple[list[dict], dict[str, int]]:
     group_labels: dict[int, str] = {}
     for grp in root.iter(_q("staffGrp")):
         lab = grp.find(_q("label"))
-        text = "".join(lab.itertext()).strip() if lab is not None else grp.get("label")
+        text = ("".join(lab.itertext()).strip() if lab is not None else "") or (grp.get("label") or "")
         if text:
             for sd in grp.findall(_q("staffDef")):
                 group_labels[int(sd.get("n", "0"))] = text
@@ -133,8 +133,8 @@ def _staff_info(mei: str) -> tuple[list[dict], dict[str, int]]:
     for staff in root.iter(_q("staff")):
         n = int(staff.get("n", "0"))
         for note in staff.iter(_q("note")):
-            if note.get(XML_ID):
-                note_staff[note.get(XML_ID)] = n
+            if note_id := note.get(XML_ID):
+                note_staff[note_id] = n
     return staves, note_staff
 
 
@@ -199,20 +199,37 @@ def engrave(
     }
 
 
+REVERB_SEND = 40  # CC91 send into FluidSynth's recital-hall reverb
+TAIL_BEATS = 2.5  # keep MIDI running past final note-off so acoustic piano decay isn't clipped
+
+
 def midi_bytes(path: Path, *, transpose: int = 0, mute: frozenset[int] = frozenset()) -> bytes:
     """Verovio MIDI. Verovio writes track 0 for tempo and track n for staff n; muted staves get
     their note-ons at velocity 0 so every timing and controller event stays in place."""
     tk = _toolkit(_transpose_opt(transpose))
     _load(tk, path)
-    data = base64.b64decode(tk.renderToMIDI())
-    if not mute:
-        return data
-    mid = mido.MidiFile(file=io.BytesIO(data))
+    b64 = tk.renderToMIDI()
+    if not b64:
+        raise EngraveError("Verovio could not render MIDI for this score.")
+    mid = mido.MidiFile(file=io.BytesIO(base64.b64decode(b64)))
     for n, track in enumerate(mid.tracks):
-        if n in mute:
-            for i, msg in enumerate(track):
-                if msg.type == "note_on" and msg.velocity:
+        has_reverb = any(m.type == "control_change" and m.control == 91 for m in track)
+        channels: list[int] = []
+        for i, msg in enumerate(track):
+            # Normalize OMR/multi-part GM instruments (e.g. homr's Voice Oohs=54) to grand piano (0).
+            if msg.type == "program_change" and msg.program != 0:
+                track[i] = msg.copy(program=0)
+            elif msg.type == "note_on":
+                if msg.channel not in channels:
+                    channels.append(msg.channel)
+                if n in mute and msg.velocity:
                     track[i] = msg.copy(velocity=0)
+        if not has_reverb and channels:
+            for ch in reversed(channels):
+                track.insert(0, mido.Message("control_change", channel=ch, control=91, value=REVERB_SEND, time=0))
+    if mid.tracks:
+        longest = max(mid.tracks, key=lambda t: sum(m.time for m in t))
+        longest.append(mido.MetaMessage("marker", text="tail", time=int(mid.ticks_per_beat * TAIL_BEATS)))
     out = io.BytesIO()
     mid.save(file=out)
     return out.getvalue()
@@ -225,6 +242,7 @@ def single_note_midi(pitch: int, seconds: float = 1.6, velocity: int = 84) -> by
     mid.tracks.append(track)
     ticks = int(seconds * 960)  # 120 bpm default tempo: 960 ticks per second
     track.append(mido.Message("program_change", program=0, time=0))
+    track.append(mido.Message("control_change", control=91, value=REVERB_SEND, time=0))
     track.append(mido.Message("note_on", note=pitch, velocity=velocity, time=0))
     track.append(mido.Message("note_off", note=pitch, velocity=0, time=ticks))
     # Keep the file running so FluidSynth renders the release tail.

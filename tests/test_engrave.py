@@ -165,4 +165,36 @@ def test_single_note_midi():
     mid = mido.MidiFile(file=io.BytesIO(engrave.single_note_midi(60, seconds=1.0)))
     ons = note_ons(mid.tracks[0])
     assert [m.note for m in ons] == [60]
+    assert any(m.type == "control_change" and m.control == 91 for m in mid.tracks[0])
     assert mid.length > 1.0, "a trailing event keeps the release tail"
+
+
+def test_midi_bytes_adds_release_tail_reverb_send_and_piano_program(satb_render, tmp_path):
+    xml, rendered = satb_render
+    mid = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml)))
+    assert mid.length > rendered["durationMs"] / 1000.0, "trailing release tail prevents final-chord cutoff"
+    assert any(m.type == "marker" and m.text == "tail" for t in mid.tracks for m in t)
+    assert all(any(m.type == "control_change" and m.control == 91 for m in t) for t in mid.tracks[1:])
+
+    # homr writes midi-program 54 ("Voice Oohs") on single-staff scans; midi_bytes normalizes to grand piano (0).
+    choir_xml = tmp_path / "voice.musicxml"
+    choir_xml.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1">
+      <part-name>Voice</part-name>
+      <midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>54</midi-program></midi-instrument>
+    </score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>whole</type></note>
+    </measure>
+  </part>
+</score-partwise>"""
+    )
+    choir_mid = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(choir_xml)))
+    programs = [m.program for t in choir_mid.tracks for m in t if m.type == "program_change"]
+    assert all(p == 0 for p in programs)

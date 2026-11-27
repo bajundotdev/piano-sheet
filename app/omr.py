@@ -24,12 +24,14 @@ def available() -> bool:
 
 def scan_to_musicxml(scan: Path) -> Path:
     """homr writes <stem>.musicxml next to the input (PDF pages are merged into one file)."""
-    if not available():
+    exe = _homr()
+    if exe is None:
         raise OmrError("homr is not installed in this image (build with WITH_OMR=1).")
-    out = scan.with_suffix(".musicxml")
+    resolved = scan.resolve()
+    out = resolved.with_suffix(".musicxml")
     try:
         proc = subprocess.run(
-            [_homr(), str(scan)], capture_output=True, text=True, timeout=OMR_TIMEOUT_S, cwd=scan.parent
+            [exe, str(resolved)], capture_output=True, text=True, timeout=OMR_TIMEOUT_S, cwd=resolved.parent
         )
     except subprocess.TimeoutExpired as exc:
         raise OmrError(f"homr took longer than {OMR_TIMEOUT_S}s and was stopped.") from exc

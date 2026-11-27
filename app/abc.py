@@ -9,6 +9,7 @@ music21 also drops several things this module puts back from the ABC source: voi
 """
 
 import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -178,7 +179,8 @@ def to_musicxml(src: Path, out: Path, transpose: int = 0) -> Path:
     raw = src.read_text(encoding="utf-8", errors="replace")
     split = _split(raw)
     text, _ = normalize(raw)
-    score = converter.parse(text, format="abc")
+    parsed = converter.parseData(text, format="abc")
+    score = parsed.scores[0] if hasattr(parsed, "scores") and parsed.scores else parsed
     parts = list(score.parts)
 
     if len(parts) == len(split.order) and len(parts) > 1:
@@ -213,5 +215,11 @@ def to_musicxml(src: Path, out: Path, transpose: int = 0) -> Path:
 
     if transpose:
         score = score.transpose(transpose)
-    score.write("musicxml", fp=str(out))
+    tmp = out.with_name(f".{out.stem}.{uuid.uuid4().hex}.musicxml")
+    try:
+        score.write("musicxml", fp=tmp)
+        tmp.replace(out)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return out
