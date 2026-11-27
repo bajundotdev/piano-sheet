@@ -9,6 +9,7 @@ from pathlib import Path
 import mido
 import verovio
 
+from . import expressive as expressive_mod
 from .config import NOTATION_EXT
 
 
@@ -153,8 +154,25 @@ def _prepared(path: Path, options: dict, transpose: int, clefs: dict[int, str] |
     return tk
 
 
+def _extract_pitches(tk: verovio.toolkit, timemap: list[dict]) -> dict[str, int]:
+    pitches: dict[str, int] = {}
+    for entry in timemap:
+        for note_id in entry.get("on", []):
+            if note_id not in pitches:
+                values = tk.getMIDIValuesForElement(note_id)
+                if isinstance(values, dict) and "pitch" in values:
+                    pitches[note_id] = int(values["pitch"])
+    return pitches
+
+
 def engrave(
-    path: Path, *, transpose: int = 0, page_width: int = 2100, scale: int = 40, clefs: dict[int, str] | None = None
+    path: Path,
+    *,
+    transpose: int = 0,
+    page_width: int = 2100,
+    scale: int = 40,
+    clefs: dict[int, str] | None = None,
+    expressive: bool = True,
 ) -> dict:
     """Render every page to SVG plus the timemap, note pitches, and which staff each note sits on."""
     tk = _prepared(
@@ -180,15 +198,17 @@ def engrave(
         # Verovio "loads" text that isn't music at all as one empty page; say so instead of drawing it.
         fmt = FORMAT_NAMES.get(NOTATION_EXT.get(path.suffix.lower(), ""), "notation")
         raise EngraveError(f"No notes found. Check that the file is valid {fmt}.")
-    pitches: dict[str, int] = {}
-    for entry in timemap:
-        for note_id in entry.get("on", []):
-            if note_id not in pitches:
-                values = tk.getMIDIValuesForElement(note_id)
-                if isinstance(values, dict) and "pitch" in values:
-                    pitches[note_id] = int(values["pitch"])
-    staves, note_staff = _staff_info(tk.getMEI())
-    duration_ms = timemap[-1]["tstamp"] if timemap else 0
+    pitches = _extract_pitches(tk, timemap)
+    mei = tk.getMEI()
+    staves, note_staff = _staff_info(mei)
+    if expressive:
+        plan = expressive_mod.build_performance_plan(
+            path, mei, timemap, pitches, note_staff, staves, transpose=transpose
+        )
+        timemap = plan.timemap
+        duration_ms = plan.duration_ms
+    else:
+        duration_ms = timemap[-1]["tstamp"] if timemap else 0
     return {
         "pages": pages,
         "timemap": timemap,
@@ -203,14 +223,32 @@ REVERB_SEND = 40  # CC91 send into FluidSynth's recital-hall reverb
 TAIL_BEATS = 2.5  # keep MIDI running past final note-off so acoustic piano decay isn't clipped
 
 
-def midi_bytes(path: Path, *, transpose: int = 0, mute: frozenset[int] = frozenset()) -> bytes:
-    """Verovio MIDI. Verovio writes track 0 for tempo and track n for staff n; muted staves get
+def midi_bytes(
+    path: Path,
+    *,
+    transpose: int = 0,
+    mute: frozenset[int] = frozenset(),
+    expressive: bool = True,
+) -> bytes:
+    """Render score MIDI. Track 0 holds the tempo curve and track n holds staff n; muted staves get
     their note-ons at velocity 0 so every timing and controller event stays in place."""
     tk = _toolkit(_transpose_opt(transpose))
     _load(tk, path)
     b64 = tk.renderToMIDI()
     if not b64:
         raise EngraveError("Verovio could not render MIDI for this score.")
+    if expressive:
+        timemap = tk.renderToTimemap({"includeMeasures": True})
+        if not any(entry.get("on") for entry in timemap):
+            fmt = FORMAT_NAMES.get(NOTATION_EXT.get(path.suffix.lower(), ""), "notation")
+            raise EngraveError(f"No notes found. Check that the file is valid {fmt}.")
+        pitches = _extract_pitches(tk, timemap)
+        mei = tk.getMEI()
+        staves, note_staff = _staff_info(mei)
+        plan = expressive_mod.build_performance_plan(
+            path, mei, timemap, pitches, note_staff, staves, transpose=transpose
+        )
+        return expressive_mod.render_expressive_midi(plan, staves, mute=mute)
     mid = mido.MidiFile(file=io.BytesIO(base64.b64decode(b64)))
     for n, track in enumerate(mid.tracks):
         has_reverb = any(m.type == "control_change" and m.control == 91 for m in track)
