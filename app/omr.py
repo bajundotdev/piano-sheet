@@ -1,11 +1,19 @@
-"""Optical music recognition with homr: PNG/JPG/PDF scan -> MusicXML."""
+"""Optical music recognition: PNG/JPG/PDF scan -> MusicXML via ROG GPU worker or local homr + annotate."""
 
+import logging
+import os
 import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
-from .config import OMR_TIMEOUT_S
+from . import config
+from .annotate import enrich_scan_musicxml
+from .config import ANNOTATE_SCANS, OMR_TIMEOUT_S
+
+log = logging.getLogger(__name__)
+_INIT_ANNOTATE_SCANS = ANNOTATE_SCANS
 
 
 class OmrError(RuntimeError):
@@ -18,17 +26,58 @@ def _homr() -> str | None:
     return str(local) if local.exists() else shutil.which("homr")
 
 
+def _rog_client():
+    try:
+        from . import rog_client
+    except ImportError:
+        return None
+    return rog_client
+
+
+def _rog_configured() -> bool:
+    rc = _rog_client()
+    if rc is not None:
+        return bool(rc.configured())
+    return bool(os.environ.get("ROG_AI_URL", "").strip())
+
+
 def available() -> bool:
-    return _homr() is not None
+    return _rog_configured() or _homr() is not None
+
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _should_annotate() -> bool:
+    if ANNOTATE_SCANS != _INIT_ANNOTATE_SCANS:
+        return bool(ANNOTATE_SCANS)
+    return bool(config.ANNOTATE_SCANS)
 
 
 def scan_to_musicxml(scan: Path) -> Path:
-    """homr writes <stem>.musicxml next to the input (PDF pages are merged into one file)."""
-    exe = _homr()
-    if exe is None:
-        raise OmrError("homr is not installed in this image (build with WITH_OMR=1).")
+    """Write <stem>.musicxml next to the input scan (PDF pages merged into one file)."""
     resolved = scan.resolve()
     out = resolved.with_suffix(".musicxml")
+
+    rc = _rog_client()
+    if rc is not None and rc.configured():
+        try:
+            xml_bytes, _summary = rc.omr_and_annotate(resolved)
+        except Exception as exc:
+            raise OmrError(f"ROG GPU OMR could not read this scan: {exc}") from exc
+        _write_bytes_atomic(out, xml_bytes)
+        return out
+
+    exe = _homr()
+    if exe is None:
+        raise OmrError("homr is not installed in this image (build with WITH_OMR=1 or set ROG_AI_URL).")
     try:
         proc = subprocess.run(
             [exe, str(resolved)], capture_output=True, text=True, timeout=OMR_TIMEOUT_S, cwd=resolved.parent
@@ -38,4 +87,10 @@ def scan_to_musicxml(scan: Path) -> Path:
     if proc.returncode != 0 or not out.exists():
         tail = (proc.stderr or proc.stdout).strip().splitlines()[-6:]
         raise OmrError("homr could not read this scan. " + " ".join(tail))
+
+    if _should_annotate():
+        try:
+            enrich_scan_musicxml(resolved, out)
+        except Exception as exc:
+            log.warning("Scan annotation enrichment skipped for %s: %s", resolved.name, exc)
     return out
