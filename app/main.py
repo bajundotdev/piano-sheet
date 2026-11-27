@@ -139,15 +139,38 @@ def _safe_name(filename: str | None) -> tuple[str, str]:
 # ---------- API ----------
 
 
+def _ai_worker_status(force: bool = False) -> dict[str, Any]:
+    try:
+        from . import rog_client  # type: ignore[attr-defined]
+    except ImportError:
+        return {
+            "configured": False,
+            "online": False,
+            "url": None,
+            "gpu": None,
+            "models": [],
+            "latencyMs": None,
+            "error": None,
+        }
+    return rog_client.status(force=force)
+
+
 @app.get("/api/health")
 def health() -> dict[str, Any]:
     return {
         "ok": True,
         "soundfont": {"ready": synth.soundfont_ready(), "file": SOUNDFONT.name},
         "omr": omr.available(),
+        "expressive": True,
+        "aiWorker": _ai_worker_status(force=False),
         "formats": sorted(set(NOTATION_EXT) | SCAN_EXT),
         "clefs": list(engrave.CLEFS),
     }
+
+
+@app.get("/api/ai/status")
+def ai_status() -> dict[str, Any]:
+    return _ai_worker_status(force=True)
 
 
 def _sample_title(f: Path) -> str:
@@ -252,11 +275,17 @@ def render(
     width: Annotated[int, Query(ge=300, le=60000)] = 2100,
     scale: Annotated[int, Query(ge=15, le=120)] = 40,
     clefs: Annotated[str, Query(max_length=400, description="per staff, e.g. 2:alto,3:tenor")] = "",
+    expressive: bool = True,
 ) -> dict[str, Any]:
     d = _score_dir(score_id)
     try:
         return engrave.engrave(
-            _notation(d), transpose=transpose, page_width=width, scale=scale, clefs=_parse_clefs(clefs)
+            _notation(d),
+            transpose=transpose,
+            page_width=width,
+            scale=scale,
+            clefs=_parse_clefs(clefs),
+            expressive=expressive,
         )
     except engrave.EngraveError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -293,37 +322,49 @@ def _parse_mute(value: str) -> frozenset[int]:
 Mute = Annotated[str, Query(max_length=200, description="staff numbers to silence, e.g. 5,6")]
 
 
-def _mix_key(transpose: int, mute: frozenset[int]) -> str:
-    return f"t{transpose}" + (f"_m{'-'.join(map(str, sorted(mute)))}" if mute else "")
+def _mix_key(transpose: int, mute: frozenset[int], expressive: bool = True) -> str:
+    return (
+        f"t{transpose}"
+        + (f"_m{'-'.join(map(str, sorted(mute)))}" if mute else "")
+        + ("" if expressive else "_straight")
+    )
 
 
-def _midi(d: Path, transpose: int, mute: frozenset[int] = frozenset()) -> Path:
-    out = d / f"cache_{_mix_key(transpose, mute)}.mid"
+def _midi(d: Path, transpose: int, mute: frozenset[int] = frozenset(), expressive: bool = True) -> Path:
+    out = d / f"cache_{_mix_key(transpose, mute, expressive)}.mid"
     if not out.exists():
         try:
-            _write_bytes_atomic(out, engrave.midi_bytes(_notation(d), transpose=transpose, mute=mute))
+            _write_bytes_atomic(
+                out, engrave.midi_bytes(_notation(d), transpose=transpose, mute=mute, expressive=expressive)
+            )
         except engrave.EngraveError as exc:
             raise HTTPException(422, str(exc)) from exc
     return out
 
 
 @app.get("/api/scores/{score_id}/score.mid")
-def midi(score_id: str, transpose: Transpose = 0, mute: Mute = "") -> FileResponse:
+def midi(score_id: str, transpose: Transpose = 0, mute: Mute = "", expressive: bool = True) -> FileResponse:
     d = _score_dir(score_id)
     with _lock(score_id):
-        path = _midi(d, transpose, _parse_mute(mute))
+        path = _midi(d, transpose, _parse_mute(mute), expressive=expressive)
     return FileResponse(path, media_type="audio/midi", filename=f"{_meta(d)['name']}.mid")
 
 
 @app.get("/api/scores/{score_id}/audio.wav")
-def audio(score_id: str, transpose: Transpose = 0, mute: Mute = "", download: bool = False) -> FileResponse:
+def audio(
+    score_id: str,
+    transpose: Transpose = 0,
+    mute: Mute = "",
+    download: bool = False,
+    expressive: bool = True,
+) -> FileResponse:
     d = _score_dir(score_id)
     muted = _parse_mute(mute)
-    wav = d / f"cache_{_mix_key(transpose, muted)}.wav"
+    wav = d / f"cache_{_mix_key(transpose, muted, expressive)}.wav"
     with _lock(score_id):
         if not wav.exists():
             try:
-                synth.render_wav(_midi(d, transpose, muted), wav)
+                synth.render_wav(_midi(d, transpose, muted, expressive=expressive), wav)
             except synth.SynthError as exc:
                 raise HTTPException(503, str(exc)) from exc
     return FileResponse(

@@ -33,8 +33,13 @@ def midi_of(response) -> mido.MidiFile:
 def test_health(client):
     body = client.get("/api/health").json()
     assert body["ok"] is True
+    assert body["expressive"] is True
+    assert "configured" in body["aiWorker"] and "online" in body["aiWorker"]
     assert set(body["clefs"]) >= {"treble", "alto", "tenor", "bass", "treble8vb"}
     assert ".abc" in body["formats"] and ".pdf" in body["formats"]
+
+    ai = client.get("/api/ai/status").json()
+    assert "configured" in ai and "online" in ai
 
 
 def test_samples_use_the_abc_title(client):
@@ -250,6 +255,27 @@ def test_info(client, satb_id):
     assert info["time"] == "4/4"
     assert info["bpm"] == 90
     assert info["measures"] == 2
+    assert info["annotations"] == []
+
+
+def test_info_reports_detected_annotations_and_expressive_toggle_caches_separately(client):
+    annotated_abc = 'X:1\nT:Marked\nM:4/4\nL:1/4\nQ:"Allegro" 1/4=132\nK:C\n!mp! "^dolce" C D !crescendo(! E F !crescendo)! | "^rit." !f! G2 !fermata!c2 |]\n'
+    sid = client.post("/api/scores/text", json={"text": annotated_abc, "format": "abc", "name": "Marked"}).json()["id"]
+    info = client.get(f"/api/scores/{sid}/info").json()
+    assert "Allegro" in info["annotations"]
+    assert "dolce" in info["annotations"]
+    assert "rit." in info["annotations"]
+    assert "fermata" in info["annotations"]
+
+    exp_r = client.get(f"/api/scores/{sid}/render", params={"expressive": "true"}).json()
+    str_r = client.get(f"/api/scores/{sid}/render", params={"expressive": "false"}).json()
+    assert exp_r["durationMs"] > str_r["durationMs"]
+
+    exp_mid = midi_of(client.get(f"/api/scores/{sid}/score.mid", params={"expressive": "true"}))
+    str_mid = midi_of(client.get(f"/api/scores/{sid}/score.mid", params={"expressive": "false"}))
+    assert exp_mid.length != pytest.approx(str_mid.length)
+    files = {p.name for p in (main.SCORES_DIR / sid).glob("cache_*.mid")}
+    assert {"cache_t0.mid", "cache_t0_straight.mid"} <= files
 
 
 # ---------- MIDI, MusicXML, audio ----------
@@ -309,6 +335,9 @@ def test_audio_render(client, satb_id):
     assert r.status_code == 200
     assert r.content[:4] == b"RIFF" and r.content[8:12] == b"WAVE"
     assert len(r.content) > 44_100  # more than a quarter second of 16-bit stereo
+    straight = client.get(f"/api/scores/{satb_id}/audio.wav", params={"expressive": "false"})
+    assert straight.status_code == 200
+    assert straight.content[:4] == b"RIFF" and straight.content != r.content
 
 
 @pytest.mark.synth

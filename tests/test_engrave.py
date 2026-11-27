@@ -198,3 +198,16 @@ def test_midi_bytes_adds_release_tail_reverb_send_and_piano_program(satb_render,
     choir_mid = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(choir_xml)))
     programs = [m.program for t in choir_mid.tracks for m in t if m.type == "program_change"]
     assert all(p == 0 for p in programs)
+
+
+def test_expressive_false_falls_back_to_straight_verovio(satb_render):
+    xml, exp_rendered = satb_render
+    straight_rendered = engrave.engrave(xml, expressive=False)
+    assert straight_rendered["pages"] and straight_rendered["timemap"]
+    assert exp_rendered["durationMs"] != straight_rendered["durationMs"]
+
+    exp_mid = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml, expressive=True)))
+    straight_mid = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml, expressive=False)))
+    exp_vels = {m.velocity for t in exp_mid.tracks[1:] for m in note_ons(t)}
+    straight_vels = {m.velocity for t in straight_mid.tracks[1:] for m in note_ons(t)}
+    assert len(exp_vels) > len(straight_vels), "expressive voicing shapes multiple velocity layers"

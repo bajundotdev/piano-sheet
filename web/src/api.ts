@@ -1,3 +1,5 @@
+import type { AiWorkerStatus, Rendered } from "./types";
+
 export class ApiError extends Error {
   constructor(message: string) {
     super(message);
@@ -6,7 +8,7 @@ export class ApiError extends Error {
 }
 
 /** fetch + JSON with FastAPI's `detail` turned into a readable message. */
-export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const res = await fetch(path, opts);
   if (!res.ok) {
     let detail: unknown = `${res.status} ${res.statusText}`;
@@ -20,5 +22,56 @@ export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
+export interface RenderParams {
+  transpose: number;
+  width: number;
+  scale: number;
+  clefs?: string;
+  expressive?: boolean;
+}
+
+export interface MixParams {
+  transpose?: number;
+  mute?: number[];
+  expressive?: boolean;
+  download?: boolean;
+}
+
+function buildMixQuery(opts: MixParams = {}): string {
+  const p = new URLSearchParams();
+  if (opts.transpose) p.set("transpose", String(opts.transpose));
+  if (opts.mute?.length) p.set("mute", opts.mute.join(","));
+  if (opts.expressive === false) p.set("expressive", "false");
+  if (opts.download) p.set("download", "true");
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+export function renderScore(id: string, q: RenderParams, signal?: AbortSignal): Promise<Rendered> {
+  const params = new URLSearchParams({
+    transpose: String(q.transpose),
+    width: String(q.width),
+    scale: String(q.scale),
+  });
+  if (q.clefs) params.set("clefs", q.clefs);
+  if (q.expressive === false) params.set("expressive", "false");
+  return request<Rendered>(`/api/scores/${encodeURIComponent(id)}/render?${params}`, { signal });
+}
+
+export const audioUrl = (id: string, opts: MixParams = {}): string =>
+  `/api/scores/${encodeURIComponent(id)}/audio.wav${buildMixQuery(opts)}`;
+
+export const midiUrl = (id: string, opts: MixParams = {}): string =>
+  `/api/scores/${encodeURIComponent(id)}/score.mid${buildMixQuery(opts)}`;
+
+export const aiStatus = (): Promise<AiWorkerStatus> => request<AiWorkerStatus>("/api/ai/status");
+
+export const api = Object.assign(request, {
+  render: renderScore,
+  audioUrl,
+  midiUrl,
+  aiStatus,
+});
+
 export const postJson = <T>(path: string, body: unknown, method = "POST"): Promise<T> =>
-  api<T>(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  request<T>(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

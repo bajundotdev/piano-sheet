@@ -16,6 +16,9 @@ SYNTH_GAIN = float(os.environ.get("SYNTH_GAIN", "1.2"))
 SAMPLE_RATE = int(os.environ.get("SAMPLE_RATE", "44100"))
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "40"))
 OMR_TIMEOUT_S = int(os.environ.get("OMR_TIMEOUT_S", "900"))
+ANNOTATE_SCANS = os.environ.get("ANNOTATE_SCANS", "1").strip().lower() not in {"0", "false", "no", "off"}
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "").strip()
 
 NOTATION_EXT = {".abc": "abc", ".musicxml": "musicxml", ".xml": "musicxml", ".mxl": "mxl", ".mei": "mei", ".krn": "humdrum"}
 SCAN_EXT = {".png", ".jpg", ".jpeg", ".pdf"}

@@ -6,6 +6,8 @@ from typing import Any
 
 from music21 import converter, pitch
 
+from . import expressive
+
 
 def _parse(path: Path):
     # forceSource=True skips music21's /tmp pickle cache so edited files are never stale.
@@ -46,6 +48,7 @@ def describe(path: Path) -> dict[str, Any]:
         info["range"] = {"low": lo.nameWithOctave, "high": hi.nameWithOctave, "lowMidi": int(lo.ps), "highMidi": int(hi.ps)}
     mm = score.recurse().getElementsByClass("MetronomeMark").first()
     info["bpm"] = round(mm.number) if mm is not None and mm.number else None
+    info["annotations"] = expressive.extract_annotation_labels(path)
     return info
 
 

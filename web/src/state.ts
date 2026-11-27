@@ -1,4 +1,4 @@
-import type { PartColour, ScoreInfo, ScoreMeta, Staff, TimemapEntry } from "./types";
+import type { AiWorkerStatus, PartColour, ScoreInfo, ScoreMeta, Staff, TimemapEntry } from "./types";
 
 export const state = {
   id: null as string | null,
@@ -32,6 +32,8 @@ export const state = {
 
   // Audio
   source: "piano" as "piano" | "file",
+  expressive: true,
+  aiWorker: null as AiWorkerStatus | null,
   recordingUrl: null as string | null,
   audioReady: false,
   soundfont: false,
@@ -43,12 +45,20 @@ export const state = {
 export const audibleStaff = (n: number): boolean => (state.solo != null ? n === state.solo : !state.muted.has(n));
 export const mutedList = (): number[] => state.staves.map((s) => s.n).filter((n) => !audibleStaff(n));
 
-/** Query string for audio/MIDI: transpose plus the current mute set. */
+export const mixParams = (extra: { download?: boolean } = {}) => ({
+  transpose: state.transpose,
+  mute: mutedList(),
+  expressive: state.expressive,
+  ...extra,
+});
+
+/** Query string for audio/MIDI: transpose, current mute set, and expressive mode. */
 export function mixQuery(extra: Record<string, string> = {}): string {
   const p = new URLSearchParams();
   if (state.transpose) p.set("transpose", String(state.transpose));
   const muted = mutedList();
   if (muted.length) p.set("mute", muted.join(","));
+  if (!state.expressive) p.set("expressive", "false");
   for (const [k, v] of Object.entries(extra)) p.set(k, v);
   const s = p.toString();
   return s ? `?${s}` : "";

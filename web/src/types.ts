@@ -1,9 +1,21 @@
 // Shapes of the FastAPI responses (see app/main.py and app/engrave.py).
 
+export interface AiWorkerStatus {
+  configured: boolean;
+  online: boolean;
+  url?: string | null;
+  gpu?: string | null;
+  models?: string[];
+  latencyMs?: number | null;
+  error?: string | null;
+}
+
 export interface Health {
   ok: boolean;
   soundfont: { ready: boolean; file: string };
   omr: boolean;
+  expressive?: boolean;
+  aiWorker?: AiWorkerStatus;
   formats: string[];
   clefs: string[];
 }
@@ -32,6 +44,7 @@ export interface ScoreInfo {
   measures?: number;
   range?: { low: string; high: string; lowMidi: number; highMidi: number };
   bpm?: number | null;
+  annotations?: string[];
   error?: string;
 }
 

@@ -1,10 +1,11 @@
 // Playback: the <audio> element plays the server-rendered WAV (or the user's recording) and the playhead
 // is mapped back to Verovio's timemap to highlight notes, the current bar, the keys and the falling notes.
 
+import { api } from "./api";
 import { el, h, setStatus, statusIs } from "./dom";
 import { activeKeyList, drawFalling, paintKeys } from "./keyboard";
 import { noteName } from "./music";
-import { audibleStaff, labelFor, mixQuery, mutedList, state } from "./state";
+import { audibleStaff, labelFor, mixParams, mutedList, state } from "./state";
 import { setTarget } from "./tuner";
 
 const TEMPO_STEPS = [50, 60, 70, 75, 80, 85, 90, 95, 100, 105, 110, 120, 135, 150, 175];
@@ -21,15 +22,22 @@ function setEnabled(on: boolean): void {
   el.play.disabled = el.restart.disabled = el.scrub.disabled = !on;
 }
 
-export function setAudio({ keepPosition = false } = {}): void {
+export const pianoSourceText = (): string =>
+  state.expressive ? "Grand piano, rendered from the score" : "Grand piano, straight tempo";
+
+export function setAudio(
+  opts: { keepPosition?: boolean; resumeAt?: number; wasPlaying?: boolean } = {},
+): void {
   if (state.source !== "piano" || !state.id) return;
-  const resumeAt = keepPosition ? el.audio.currentTime : 0;
-  const wasPlaying = keepPosition && !el.audio.paused;
+  const keep = Boolean(opts.keepPosition);
+  const prev = keep && !state.audioReady ? state.pending : null;
+  const resumeAt = opts.resumeAt ?? (prev ? prev.resumeAt : keep ? el.audio.currentTime : 0);
+  const wasPlaying = opts.wasPlaying ?? (prev ? prev.wasPlaying : keep && !el.audio.paused);
   state.audioReady = false;
   setEnabled(false);
   if (!state.soundfont) return;
-  if (wasPlaying) el.audio.pause();
-  el.audio.src = `/api/scores/${state.id}/audio.wav${mixQuery()}`;
+  if (!el.audio.paused) el.audio.pause();
+  el.audio.src = api.audioUrl(state.id, mixParams());
   setStatus(mutedList().length ? "Re-rendering the piano without the muted parts…" : "Preparing the piano…", "busy");
   el.audio.load();
   state.pending = { resumeAt, wasPlaying };
@@ -130,7 +138,7 @@ export function usePiano(reload = true): void {
     state.recordingUrl = null;
   }
   state.source = "piano";
-  el.sourceLabel.textContent = "Grand piano, rendered from the score";
+  el.sourceLabel.textContent = pianoSourceText();
   el.sourcePiano.hidden = true;
   if (reload && state.id) setAudio();
 }
