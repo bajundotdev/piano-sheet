@@ -12,6 +12,8 @@ import type { ScoreMeta } from "./types";
 interface Job {
   id: string;
   key: string;
+  /** The kept file this job reads. */
+  scoreId: string;
   name: string;
   status: "running" | "done" | "error";
   stage: string;
@@ -122,6 +124,20 @@ export async function addScan(file: File): Promise<void> {
   draw();
   await keepFile({ key, name: file.name, file, created: Date.now(), attempts: 1 });
   send(key, file.name, file);
+}
+
+/** A score was renamed or deleted: its job on the strip may have changed or gone. */
+export const refreshScans = (): void => void poll();
+
+/** Read a scan the server kept, without sending the file again. */
+export async function readAgain(scoreId: string): Promise<void> {
+  const job = await api<Job>(`/api/scores/${scoreId}/read`, { method: "POST" });
+  for (const [key, j] of jobs) if (j.scoreId === scoreId) jobs.delete(key);
+  origin.set(job.key);
+  jobs.set(job.key, job);
+  draw();
+  schedule();
+  setTimeout(() => void poll(), 2 * POLL_MS); // in case a list fetched just before replaced this job
 }
 
 function send(key: string, name: string, file: Blob): void {
@@ -268,6 +284,7 @@ function makeCard(key: string): Card {
   open_.addEventListener("click", () => {
     const j = jobs.get(key);
     if (j?.score) void open(j, j.score);
+    else if (j?.status === "error") void readAgain(j.scoreId).catch((e: Error) => setStatus(e.message, "error"));
   });
   close.addEventListener("click", () => dismiss(key));
   const root = h("li", { class: "px-3 py-2 sm:px-4" },
@@ -304,7 +321,9 @@ function draw(): void {
     card.bar.setAttribute("aria-label", `${r.name}: ${r.stage}`);
     card.fill.style.width = `${r.percent}%`;
     card.fill.classList.toggle("done", r.status === "done");
-    card.open.hidden = r.status !== "done";
+    const canRetry = r.status === "error" && jobs.has(r.key);
+    card.open.hidden = r.status !== "done" && !canRetry;
+    card.open.textContent = canRetry ? "Try again" : "Open";
     card.close.hidden = r.status === "running";
   }
   el.scans.hidden = rows.length === 0;

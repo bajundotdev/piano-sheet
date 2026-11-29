@@ -65,7 +65,7 @@
   .icon-btn[aria-pressed="true"] { @apply border-accent bg-accent text-white; }
 
   .nav-btn {
-    @apply inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-ink hover:bg-accent-soft aria-expanded:bg-accent-soft;
+    @apply inline-flex h-9 items-center gap-1.5 rounded-lg px-1.5 text-sm font-semibold text-ink sm:px-3 hover:bg-accent-soft aria-expanded:bg-accent-soft;
   }
   .menu {
     @apply m-0 min-w-56 rounded-xl border border-line bg-panel p-1.5 text-sm text-ink shadow-xl shadow-accent/10;
@@ -74,6 +74,10 @@
   .menu-item {
     @apply flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-accent-soft focus-visible:bg-accent-soft;
   }
+  .saved-tool {
+    @apply grid size-9 shrink-0 place-items-center rounded-lg text-ink-soft hover:bg-accent-soft hover:text-ink;
+  }
+  .saved-tool svg { @apply size-4; }
   .menu-label { @apply px-3 pt-2 pb-1 text-xs font-semibold text-ink-soft; }
   .menu hr { @apply my-1 border-line; }
 

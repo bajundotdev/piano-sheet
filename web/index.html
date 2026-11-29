@@ -34,6 +34,7 @@
 
     <nav class="flex items-center gap-0.5" aria-label="Main menu">
       <button type="button" class="nav-btn" popovertarget="menu-file" aria-expanded="false">File</button>
+      <button type="button" class="nav-btn" popovertarget="menu-saved" aria-expanded="false">Saved</button>
       <button type="button" class="nav-btn" popovertarget="menu-samples" aria-expanded="false">Samples</button>
       <button type="button" class="nav-btn" popovertarget="menu-export" id="export-btn" aria-expanded="false" disabled>Export</button>
       <button type="button" class="nav-btn hidden md:inline-flex" popovertarget="menu-view" aria-expanded="false">View</button>
@@ -73,6 +74,12 @@
     <p class="px-3 py-1.5 text-xs leading-relaxed text-ink-soft">MusicXML, MXL, ABC or MEI. A PNG, JPG or PDF scan is read with homr first. You can also drop a file anywhere.</p>
   </div>
 
+  <div id="menu-saved" popover class="menu w-96 max-w-[calc(100vw-1rem)]">
+    <div class="p-1.5"><input type="search" id="saved-search" class="input" placeholder="Find a saved score" aria-label="Find a saved score" autocomplete="off"></div>
+    <p id="saved-note" class="px-3 py-2 text-ink-soft" role="status" hidden></p>
+    <div id="saved-list" class="max-h-[60vh] overflow-y-auto overscroll-contain"></div>
+  </div>
+
   <div id="menu-samples" popover class="menu max-w-80"><div id="sample-list"></div></div>
 
   <div id="menu-export" popover class="menu"><div id="export-list"></div></div>
@@ -97,6 +104,10 @@
               <p class="text-2xl font-extrabold tracking-tight">Nothing on the stand yet</p>
               <p class="mt-2 text-ink-soft">Drop a MusicXML or ABC file, a photo of a page, or start with a sample.</p>
               <div id="empty-samples" class="mt-5 flex flex-wrap justify-center gap-2"></div>
+              <div id="empty-saved-box" hidden>
+                <p class="mt-6 text-sm font-semibold text-ink-soft">Open a saved score</p>
+                <div id="empty-saved" class="mt-2 flex flex-wrap justify-center gap-2"></div>
+              </div>
             </div>
           </div>
         </div>

@@ -74,6 +74,10 @@ Set `WITH_OMR=1` only if you want standalone CPU OMR baked directly into the Mac
 
 | Endpoint | Notes |
 |---|---|
+| `GET /api/scores` | Saved scores, newest first: uploads, scans (also ones that couldn't be read), own tunes and edited samples |
+| `POST /api/scores/{id}/read` | Read a kept scan again, without uploading it |
+| `PATCH /api/scores/{id}` `{name}` | Rename a saved score |
+| `DELETE /api/scores/{id}` | Delete a score, its uploaded file and its cached audio, for good |
 | `GET /api/scores/{id}/render?transpose=&width=&scale=&clefs=2:alto,3:tenor&expressive=true` | SVG pages, warped/straight `timemap`, pitches, staves, note→staff map |
 | `GET /api/scores/{id}/audio.wav?transpose=&mute=5,6&expressive=true` | FluidSynth mix, cached per transpose + mute + expressive mode |
 | `GET /api/scores/{id}/score.mid?transpose=&mute=&expressive=true` | Expressive or straight MIDI |
@@ -105,7 +109,7 @@ Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `
 
 ## Tests
 
-The full 214-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
+The full 228-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
 
 ```bash
 docker compose --profile test run --rm --build test

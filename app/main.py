@@ -8,15 +8,16 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi import Path as Path_
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -87,7 +88,10 @@ def _meta(d: Path) -> dict[str, Any]:
 
 
 def _source(d: Path) -> Path:
-    return d / _meta(d)["source"]
+    meta = _meta(d)
+    if meta.get("unread"):
+        raise HTTPException(409, "This scan hasn't been read yet. Choose it under Saved to read it.")
+    return d / meta["source"]
 
 
 def _notation(d: Path) -> Path:
@@ -111,38 +115,59 @@ def _clear_cache(d: Path) -> None:
         f.unlink(missing_ok=True)
 
 
-def _create(
-    name: str,
-    ext: str,
-    data: bytes,
-    origin: str,
-    progress: Callable[[str, int, int], None] | None = None,
-    upload_key: str | None = None,
-) -> dict[str, Any]:
+def _write_meta(d: Path, meta: dict[str, Any]) -> None:
+    _write_bytes_atomic(d / "meta.json", json.dumps(meta).encode("utf-8"))
+
+
+def _save(name: str, ext: str, data: bytes, origin: str, upload_key: str | None = None) -> dict[str, Any]:
+    """Keep a file as a score. A scan is kept before it is read, so a failed reading doesn't cost the upload."""
     score_id = uuid.uuid4().hex
     d = SCORES_DIR / score_id
     d.mkdir(parents=True)
     src = d / f"source{ext}"
-    src.write_bytes(data)
+    _write_bytes_atomic(src, data)
     meta: dict[str, Any] = {
         "id": score_id,
         "name": name,
         "format": NOTATION_EXT.get(ext, ext.lstrip(".")),
         "origin": origin,
         "source": src.name,
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     if upload_key:
         meta["uploadKey"] = upload_key
     if ext in SCAN_EXT:
-        try:
-            xml = omr.scan_to_musicxml(src, progress)
-        except omr.OmrError as exc:
-            log.warning("Scan %s%s (%d bytes) could not be read: %s", name, ext, len(data), exc)
-            shutil.rmtree(d, ignore_errors=True)
-            raise HTTPException(422, str(exc)) from exc
-        meta.update(format="musicxml", origin="omr", source=xml.name, scan=src.name)
-    _write_bytes_atomic(d / "meta.json", json.dumps(meta).encode("utf-8"))
+        meta.update(origin="omr", scan=src.name, unread=True)
+    _write_meta(d, meta)
     return meta
+
+
+def _read_scan(score_id: str, progress: Callable[[str, int, int], None] | None = None) -> dict[str, Any]:
+    """Turn a kept scan into notation."""
+    d = _score_dir(score_id)
+    meta = _meta(d)
+    src = d / Path(meta["scan"]).name
+    try:
+        xml = omr.scan_to_musicxml(src, progress)
+    except omr.OmrError as exc:
+        log.warning(
+            "Scan %s%s (%d bytes) could not be read: %s", meta["name"], src.suffix, src.stat().st_size, exc
+        )
+        with _lock(score_id):
+            _write_meta(d, {**_meta(d), "error": str(exc)})
+        raise HTTPException(422, str(exc)) from exc
+    with _lock(score_id):
+        meta = _meta(d)  # it may have been renamed during the reading
+        meta.update(format="musicxml", source=xml.name)
+        meta.pop("unread", None)
+        meta.pop("error", None)
+        _write_meta(d, meta)
+    return meta
+
+
+def _create(name: str, ext: str, data: bytes, origin: str) -> dict[str, Any]:
+    meta = _save(name, ext, data, origin)
+    return _read_scan(meta["id"]) if meta.get("unread") else meta
 
 
 def _safe_name(filename: str | None) -> tuple[str, str]:
@@ -259,7 +284,7 @@ def _public_scan(scan: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in scan.items() if k != "updated"}
 
 
-def _run_scan(scan_id: str, name: str, ext: str, data: bytes, key: str) -> None:
+def _run_scan(scan_id: str, score_id: str, name: str) -> None:
     def update(**kw: Any) -> None:
         with _scans_lock:
             if scan_id in _scans:
@@ -272,26 +297,61 @@ def _run_scan(scan_id: str, name: str, ext: str, data: bytes, key: str) -> None:
 
     started = time.monotonic()
     try:
-        meta = _create(name, ext, data, "upload", progress, upload_key=key)
-        log.info("Scan %s%s read in %.0f s", name, ext, time.monotonic() - started)
+        meta = _read_scan(score_id, progress)
+        log.info("Scan %s read in %.0f s", name, time.monotonic() - started)
         update(status="done", percent=100.0, score=meta)
     except HTTPException as exc:
         update(status="error", error=str(exc.detail))
     except Exception:
-        log.exception("Scan %s%s failed", name, ext)
+        log.exception("Scan %s failed", name)
         update(status="error", error="Reading this scan failed unexpectedly. The app's log has the details.")
 
 
-def _scored_upload(key: str) -> dict[str, Any] | None:
-    """The score an upload already became, e.g. before the app restarted."""
+def _all_meta() -> Iterator[tuple[Path, dict[str, Any]]]:
     for meta_file in SCORES_DIR.glob("*/meta.json"):
         try:
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            yield meta_file.parent, json.loads(meta_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if meta.get("uploadKey") == key:
-            return meta
-    return None
+
+
+def _kept_upload(key: str) -> dict[str, Any] | None:
+    """What an upload was already kept as, e.g. before the app restarted."""
+    return next((meta for _, meta in _all_meta() if meta.get("uploadKey") == key), None)
+
+
+def _start_job(key: str, meta: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Register a job for a kept scan; call with _scans_lock held. Says whether a reading must be started."""
+    now = time.monotonic()
+    for old in [k for k, v in _scans.items() if v["status"] != "running" and now - v["updated"] > SCAN_TTL_S]:
+        del _scans[old]
+    for scan_id, v in list(_scans.items()):
+        if v["scoreId"] == meta["id"]:
+            if v["status"] == "running":
+                return v, False
+            del _scans[scan_id]  # an earlier attempt
+    unread = bool(meta.get("unread"))
+    scan_id = uuid.uuid4().hex
+    scan = _scans[scan_id] = {
+        "id": scan_id,
+        "key": key,
+        "scoreId": meta["id"],
+        "name": f"{meta['name']}{Path(meta['scan']).suffix}",
+        "status": "running" if unread else "done",
+        "stage": "sending",
+        "page": 0,
+        "pages": 0,
+        "percent": _scan_percent("sending", 0, 0) if unread else 100.0,
+        "updated": now,
+    }
+    if not unread:
+        scan["score"] = meta
+    return scan, unread
+
+
+def _launch(scan: dict[str, Any]) -> None:
+    args = (scan["id"], scan["scoreId"], scan["name"])
+    threading.Thread(target=_run_scan, args=args, daemon=True, name=f"scan-{scan['id'][:8]}").start()
 
 
 @app.post("/api/scans", status_code=202)
@@ -304,32 +364,30 @@ def start_scan(
     if ext not in SCAN_EXT:
         raise HTTPException(415, "Only PNG, JPG and PDF files are scans.")
     key = x_upload_key or uuid.uuid4().hex
-    scored = _scored_upload(key) if x_upload_key else None
-    scan_id = uuid.uuid4().hex
-    now = time.monotonic()
     with _scans_lock:
-        for old in [k for k, v in _scans.items() if v["status"] != "running" and now - v["updated"] > SCAN_TTL_S]:
-            del _scans[old]
         known = next((v for v in _scans.values() if v["key"] == key), None)
         if known is not None:
             return _public_scan(known)
-        scan = _scans[scan_id] = {
-            "id": scan_id,
-            "key": key,
-            "name": f"{name}{ext}",
-            "status": "done" if scored else "running",
-            "stage": "sending",
-            "page": 0,
-            "pages": 0,
-            "percent": 100.0 if scored else _scan_percent("sending", 0, 0),
-            "updated": now,
-        }
-        if scored:
-            scan["score"] = scored
+        kept = _kept_upload(key) if x_upload_key else None
+        scan, unread = _start_job(key, kept or _save(name, ext, data, "upload", key))
         answer = _public_scan(scan)
-    if not scored:
-        args = (scan_id, name, ext, data, key)
-        threading.Thread(target=_run_scan, args=args, daemon=True, name=f"scan-{scan_id[:8]}").start()
+    if unread:
+        _launch(answer)
+    return answer
+
+
+@app.post("/api/scores/{score_id}/read", status_code=202)
+def read_again(score_id: str) -> dict[str, Any]:
+    """Read a kept scan that couldn't be read before, without sending the file again."""
+    d = _score_dir(score_id)
+    with _scans_lock:
+        meta = _meta(d)
+        if not meta.get("unread"):
+            raise HTTPException(409, "This score has already been read.")
+        scan, unread = _start_job(uuid.uuid4().hex, meta)
+        answer = _public_scan(scan)
+    if unread:
+        _launch(answer)
     return answer
 
 
@@ -374,20 +432,76 @@ def create_text(body: TextScore) -> dict[str, Any]:
 
 @app.put("/api/scores/{score_id}/text")
 def update_text(score_id: str, body: TextScore) -> dict[str, Any]:
-    d = _score_dir(score_id)
-    meta = _meta(d)
-    if meta["origin"] == "omr":
-        raise HTTPException(409, "Scanned scores are edited as MusicXML; download and re-upload instead.")
     with _lock(score_id):
+        d = _score_dir(score_id)
+        meta = _meta(d)
+        if meta["origin"] == "omr":
+            raise HTTPException(409, "Scanned scores are edited as MusicXML; download and re-upload instead.")
         old = d / meta["source"]
         new = d / f"source{EXT_FOR[body.format]}"
         _write_bytes_atomic(new, body.text.encode("utf-8"))
-        meta.update(source=new.name, format=body.format, name=body.name[:120] or meta["name"])
-        _write_bytes_atomic(d / "meta.json", json.dumps(meta).encode("utf-8"))
+        meta.update(source=new.name, format=body.format, edited=True)
+        if not meta.get("renamed"):  # a name the user chose wins over the tune's T: line
+            meta["name"] = body.name[:120] or meta["name"]
+        _write_meta(d, meta)
         if old != new:
             old.unlink(missing_ok=True)
         _clear_cache(d)
     return meta
+
+
+@app.get("/api/scores")
+def saved_scores() -> list[dict[str, Any]]:
+    """Everything opened or written so far, newest first. Samples are listed only once they've been edited."""
+    with _scans_lock:
+        reading = {v["scoreId"] for v in _scans.values() if v["status"] == "running"}
+    rows = []
+    for d, meta in _all_meta():
+        if meta["origin"] == "sample" and not meta.get("edited"):
+            continue
+        row = {k: meta[k] for k in ("id", "name", "format", "origin", "scan", "error", "created") if k in meta}
+        if "created" not in row:  # kept before the date was recorded
+            kept = d / Path(meta.get("scan") or meta["source"]).name
+            stamp = (kept if kept.exists() else d / "meta.json").stat().st_mtime
+            row["created"] = datetime.fromtimestamp(stamp, UTC).isoformat(timespec="seconds")
+        row["status"] = "reading" if meta["id"] in reading else "unread" if meta.get("unread") else "ready"
+        rows.append(row)
+    return sorted(rows, key=lambda r: r["created"], reverse=True)
+
+
+class Rename(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+@app.patch("/api/scores/{score_id}")
+def rename_score(score_id: str, body: Rename) -> dict[str, Any]:
+    with _lock(score_id):
+        d = _score_dir(score_id)
+        meta = {**_meta(d), "name": body.name, "renamed": True}
+        _write_meta(d, meta)
+    with _scans_lock:
+        for v in _scans.values():
+            if v["scoreId"] == score_id:
+                v["name"] = f"{body.name}{Path(meta['scan']).suffix}"
+                if "score" in v:
+                    v["score"] = meta
+    return meta
+
+
+@app.delete("/api/scores/{score_id}", status_code=204)
+def delete_score(score_id: str) -> None:
+    """Delete a score with its uploaded file and cached audio, for good."""
+    with _scans_lock:
+        jobs = [k for k, v in _scans.items() if v["scoreId"] == score_id]
+        if any(_scans[k]["status"] == "running" for k in jobs):
+            raise HTTPException(409, "This scan is still being read. Delete it once that has finished.")
+        with _lock(score_id):
+            d = _score_dir(score_id)
+            # Off the list first, so a deletion cut short leaves no half score behind
+            (d / "meta.json").unlink()
+            shutil.rmtree(d, ignore_errors=True)
+        for k in jobs:
+            del _scans[k]
 
 
 @app.get("/api/scores/{score_id}")

@@ -9,6 +9,7 @@ import { initPlayer, pause, seekBy, setAudio, showMeasure, togglePlay } from "./
 import {
   debounce, hear, initParts, loadInfo, loadScore, render, setExpressive, setTranspose, setZoom,
 } from "./score";
+import { initSaved } from "./saved";
 import { addScan, initScans } from "./scans";
 import { audibleStaff, state } from "./state";
 import { stopMic, toggleMic } from "./tuner";
@@ -429,7 +430,7 @@ initFiles();
 initArrange();
 initShortcuts();
 el.play.addEventListener("click", () => audioCtx(), { capture: true });
-await Promise.all([loadHealth(), loadSamples().catch(() => undefined)]);
+await Promise.all([loadHealth(), loadSamples().catch(() => undefined), initSaved((meta) => loadScore(meta))]);
 addEventListener("hashchange", () => void openFromHash());
 await openFromHash();
 initScans((meta) => loadScore(meta)); // after the open score is known, so a finished scan doesn't replace it

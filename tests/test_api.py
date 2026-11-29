@@ -464,3 +464,160 @@ def test_sending_an_upload_again_returns_the_same_scan(client, monkeypatch):
     assert again["status"] == "done" and again["score"]["id"] == job["score"]["id"]
     assert len(reads) == 1
     assert _scan_upload(client, "not-a-key").status_code == 422
+
+
+def _saved(client, score_id):
+    return next((r for r in client.get("/api/scores").json() if r["id"] == score_id), None)
+
+
+def test_saved_scores_list_uploads_newest_first_and_leaves_samples_out(client):
+    sample = client.post("/api/samples/ode-to-joy-satb.abc").json()
+    first = client.post("/api/scores/upload", files={"file": ("First.abc", SATB.encode(), "text/plain")}).json()
+    second = client.post("/api/scores/upload", files={"file": ("Second.abc", SATB.encode(), "text/plain")}).json()
+    for meta, day in ((first, "2026-01-01"), (second, "2026-01-02")):
+        d = main.SCORES_DIR / meta["id"]
+        main._write_meta(d, {**meta, "created": f"{day}T00:00:00+00:00"})
+    rows = client.get("/api/scores").json()
+    ids = [r["id"] for r in rows]
+    assert sample["id"] not in ids
+    assert ids.index(second["id"]) < ids.index(first["id"])
+    assert [r["created"] for r in rows] == sorted((r["created"] for r in rows), reverse=True)
+    assert _saved(client, first["id"])["status"] == "ready"
+    assert "uploadKey" not in rows[0]
+
+
+def test_an_edited_sample_is_saved(client):
+    meta = client.post("/api/samples/ode-to-joy-satb.abc").json()
+    client.put(f"/api/scores/{meta['id']}/text", json={"text": SATB, "format": "abc", "name": "Mine"})
+    assert _saved(client, meta["id"])["name"] == "Mine"
+
+
+def test_scores_from_before_the_date_was_recorded_are_listed(client):
+    meta = client.post("/api/scores/upload", files={"file": ("Old.abc", SATB.encode(), "text/plain")}).json()
+    d = main.SCORES_DIR / meta["id"]
+    main._write_meta(d, {k: v for k, v in meta.items() if k != "created"})
+    assert _saved(client, meta["id"])["created"].startswith("20")
+
+
+def _failing_read(src, progress=None):
+    raise main.omr.OmrError("The ROG laptop couldn't be reached")
+
+
+def test_a_scan_that_fails_is_kept_and_read_again_without_uploading(client, monkeypatch):
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", _failing_read)
+    job = _await_scan(client, _scan_upload(client).json()["id"])
+    score_id = job["scoreId"]
+    row = _saved(client, score_id)
+    assert (job["status"], row["status"]) == ("error", "unread") and "couldn't be reached" in row["error"]
+    assert client.get(f"/api/scores/{score_id}/render").status_code == 409
+    assert client.get(f"/api/scores/{score_id}/scan").content == b"png"
+
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", _fake_read)
+    again = client.post(f"/api/scores/{score_id}/read")
+    assert again.status_code == 202
+    done = _await_scan(client, again.json()["id"])
+    assert done["status"] == "done" and done["score"]["id"] == score_id
+    assert client.get(f"/api/scores/{score_id}/render").status_code == 200
+    row = _saved(client, score_id)
+    assert row["status"] == "ready" and "error" not in row
+    assert [j["scoreId"] for j in client.get("/api/scans").json()].count(score_id) == 1, "the failed attempt is replaced"
+    assert client.post(f"/api/scores/{score_id}/read").status_code == 409
+
+
+def test_reading_again_twice_starts_one_reading(client, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", _failing_read)
+    score_id = _await_scan(client, _scan_upload(client).json()["id"])["scoreId"]
+    release, reads = threading.Event(), []
+
+    def read(src, progress=None):
+        reads.append(1)
+        assert release.wait(10)
+        return _fake_read(src)
+
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", read)
+    try:
+        ids = {client.post(f"/api/scores/{score_id}/read").json()["id"] for _ in range(2)}
+        assert len(ids) == 1
+        assert _saved(client, score_id)["status"] == "reading"
+    finally:
+        release.set()
+    _await_scan(client, ids.pop())
+    assert len(reads) == 1
+
+
+def test_an_upload_sent_again_after_a_restart_uses_the_kept_scan(client, monkeypatch):
+    import uuid
+
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", _failing_read)
+    key = uuid.uuid4().hex
+    first = _await_scan(client, _scan_upload(client, key).json()["id"])
+    main._scans.clear()
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", _fake_read)
+    again = _await_scan(client, _scan_upload(client, key).json()["id"])
+    assert again["status"] == "done" and again["score"]["id"] == first["scoreId"]
+
+
+def test_reading_an_unknown_or_notation_score_is_refused(client, satb_id):
+    assert client.post("/api/scores/nope/read").status_code == 404
+    assert client.post(f"/api/scores/{satb_id}/read").status_code == 409
+
+
+def _upload(client, name="Mine.abc"):
+    return client.post("/api/scores/upload", files={"file": (name, SATB.encode(), "text/plain")}).json()["id"]
+
+
+def test_rename(client):
+    score_id = _upload(client)
+    r = client.patch(f"/api/scores/{score_id}", json={"name": "  Evening hymn "})
+    assert r.status_code == 200 and r.json()["name"] == "Evening hymn" and r.json()["renamed"] is True
+    assert _saved(client, score_id)["name"] == "Evening hymn"
+    # Editing the tune afterwards doesn't undo it
+    client.put(f"/api/scores/{score_id}/text", json={"text": SATB, "format": "abc", "name": "From the T line"})
+    assert client.get(f"/api/scores/{score_id}").json()["name"] == "Evening hymn"
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 121])
+def test_rename_needs_a_sensible_name(client, satb_id, name):
+    assert client.patch(f"/api/scores/{satb_id}", json={"name": name}).status_code == 422
+
+
+def test_renaming_or_deleting_an_unknown_score_is_404(client):
+    for score_id in ("nope", "0" * 32):
+        assert client.patch(f"/api/scores/{score_id}", json={"name": "a"}).status_code == 404
+        assert client.delete(f"/api/scores/{score_id}").status_code == 404
+
+
+def test_delete_removes_only_that_score_and_its_files(client):
+    gone, kept = _upload(client, "Gone.abc"), _upload(client, "Kept.abc")
+    client.get(f"/api/scores/{gone}/score.mid")
+    assert client.delete(f"/api/scores/{gone}").status_code == 204
+    assert not (main.SCORES_DIR / gone).exists()
+    assert _saved(client, gone) is None and client.get(f"/api/scores/{gone}").status_code == 404
+    assert _saved(client, kept) and client.get(f"/api/scores/{kept}/render").status_code == 200
+
+
+def test_a_scan_being_read_can_be_renamed_but_not_deleted(client, monkeypatch):
+    import threading
+
+    release, started = threading.Event(), threading.Event()
+
+    def read(src, progress=None):
+        started.set()
+        assert release.wait(10)
+        return _fake_read(src)
+
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", read)
+    job = _scan_upload(client).json()
+    score_id = job["scoreId"]
+    try:
+        assert started.wait(10)
+        assert client.delete(f"/api/scores/{score_id}").status_code == 409
+        assert client.patch(f"/api/scores/{score_id}", json={"name": "Renamed"}).status_code == 200
+    finally:
+        release.set()
+    done = _await_scan(client, job["id"])
+    assert done["score"]["name"] == "Renamed" and done["name"] == "Renamed.png"
+    assert client.delete(f"/api/scores/{score_id}").status_code == 204
+    assert all(j["scoreId"] != score_id for j in client.get("/api/scans").json()), "its finished job goes too"

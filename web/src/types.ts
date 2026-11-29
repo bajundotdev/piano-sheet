@@ -33,6 +33,20 @@ export interface ScoreMeta {
   origin: "sample" | "upload" | "editor" | "omr";
   source: string;
   scan?: string;
+  /** The user chose this name, so it wins over the engraved title. */
+  renamed?: boolean;
+}
+
+/** A row of the Saved menu. */
+export interface SavedScore {
+  id: string;
+  name: string;
+  format: string;
+  origin: ScoreMeta["origin"];
+  scan?: string;
+  error?: string;
+  created: string;
+  status: "ready" | "reading" | "unread";
 }
 
 export interface ScoreInfo {

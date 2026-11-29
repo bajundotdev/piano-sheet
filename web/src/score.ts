@@ -78,7 +78,7 @@ export function renderAnnotations(): void {
 function applyInfo(): void {
   const info = state.info;
   if (!info || !state.meta) return;
-  if (info.title && state.meta.origin === "omr") {
+  if (info.title && state.meta.origin === "omr" && !state.meta.renamed) {
     el.title.textContent = info.title;
     document.title = `${info.title} · Sheet Piano`;
   }

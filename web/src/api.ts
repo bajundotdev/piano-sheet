@@ -19,7 +19,7 @@ async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
     }
     throw new ApiError(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
-  return (await res.json()) as T;
+  return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
 export interface RenderParams {
