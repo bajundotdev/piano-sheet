@@ -4,6 +4,7 @@ import { api, postJson } from "./api";
 import { audioCtx } from "./audition";
 import { el, h, setStatus, statusIs } from "./dom";
 import { buildKeyboard, drawFalling, invalidatePalette, setFalling, setKeyLabels } from "./keyboard";
+import { initKeySize } from "./keysize";
 import { NEW_ABC } from "./music";
 import { initPlayer, pause, seekBy, setAudio, showMeasure, togglePlay } from "./player";
 import {
@@ -12,17 +13,9 @@ import {
 import { initSaved } from "./saved";
 import { addScan, initScans } from "./scans";
 import { audibleStaff, state } from "./state";
+import { store } from "./store";
 import { stopMic, toggleMic } from "./tuner";
 import type { AiWorkerStatus, Health, Sample, ScoreMeta } from "./types";
-
-const store = {
-  get: (k: string): string | null => {
-    try { return localStorage.getItem(k); } catch { return null; }
-  },
-  set: (k: string, v: string): void => {
-    try { localStorage.setItem(k, v); } catch { /* private mode */ }
-  },
-};
 
 // ---------- menus: popovers placed under (or, in the dock, above) the button that opened them ----------
 
@@ -181,6 +174,7 @@ function initDock(): void {
       document.querySelectorAll<HTMLInputElement>(".view-falling").forEach((o) => (o.checked = c.checked));
     });
   }
+  initKeySize();
   const showKeys = (on: boolean) => {
     el.keyboard.hidden = !on;
     el.keysBtn.setAttribute("aria-pressed", String(on));

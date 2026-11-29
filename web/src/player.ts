@@ -4,6 +4,7 @@
 import { api } from "./api";
 import { el, h, setStatus, statusIs } from "./dom";
 import { activeKeyList, drawFalling, paintKeys } from "./keyboard";
+import { followKeys } from "./keysize";
 import { noteName } from "./music";
 import { audibleStaff, labelFor, mixParams, mutedList, state } from "./state";
 import { setTarget } from "./tuner";
@@ -262,6 +263,7 @@ export function tick(force = false): void {
   state.active = next;
   state.activeIdx = idx;
   paintKeys(activeKeyList());
+  followKeys(activeKeyList().map((k) => k.pitch));
   showNowPlaying();
   if (measure !== state.currentMeasure || force) {
     state.currentMeasure = measure;

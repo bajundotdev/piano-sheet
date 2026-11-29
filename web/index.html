@@ -20,7 +20,7 @@
   </script>
   <script type="module" src="/src/main.ts"></script>
 </head>
-<body class="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+<body class="grid h-dvh grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
 
   <!-- ===== Top bar ===== -->
   <div id="top" class="z-30 min-w-0">
@@ -248,7 +248,7 @@
   </div>
 
   <!-- ===== Keyboard dock: always full width under the sheet and panel ===== -->
-  <footer id="dock" class="z-20 border-t border-line bg-panel" aria-label="Playback and keyboard">
+  <footer id="dock" class="z-20 min-w-0 border-t border-line bg-panel" aria-label="Playback and keyboard">
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 sm:px-4">
       <div class="flex items-center gap-2">
         <button type="button" class="icon-btn size-11 border-accent bg-accent text-white hover:bg-accent-strong" id="play" aria-label="Play" title="Play (Space)" disabled>
@@ -287,6 +287,21 @@
     <div id="menu-keys" popover class="menu">
       <label class="menu-item justify-between">Falling notes <input type="checkbox" class="switch view-falling" checked></label>
       <label class="menu-item justify-between">Note names <select class="select h-8 w-28 view-labels"><option value="white">White keys</option><option value="all">All keys</option><option value="off">Off</option></select></label>
+      <hr>
+      <p class="menu-label">Key size on this device</p>
+      <label class="menu-item justify-between">Height <span class="flex items-center gap-2"><input type="range" id="key-height" step="4" class="w-28 accent-accent"><output id="key-height-val" class="w-20 text-right text-xs text-ink-soft tabular-nums"></output></span></label>
+      <div class="menu-item flex-wrap justify-between">Keys on screen
+        <span class="flex items-center gap-1">
+          <button type="button" class="icon-btn" id="keys-fewer" aria-label="Show fewer keys">−</button>
+          <input type="number" id="key-count" class="input w-16 text-center" min="8" max="88" step="1" inputmode="numeric" aria-label="Keys on screen">
+          <button type="button" class="icon-btn" id="keys-more" aria-label="Show more keys">+</button>
+        </span>
+      </div>
+      <div id="key-presets" class="flex flex-wrap gap-1.5 px-3 py-1" role="group" aria-label="Keys on screen, common choices"></div>
+      <div class="flex gap-2 px-3 py-2">
+        <button type="button" class="btn flex-1" id="keys-finger">Finger-size keys</button>
+        <button type="button" class="btn" id="keys-reset">Reset</button>
+      </div>
       <div class="md:hidden">
         <hr>
         <label class="menu-item justify-between">Follow playback <input type="checkbox" class="switch view-follow" checked></label>
@@ -294,17 +309,19 @@
       </div>
     </div>
 
-    <div id="keyboard">
-      <div class="relative">
+    <div id="keyboard" class="relative">
+      <div id="keys-grip" class="keys-grip" role="separator" aria-orientation="horizontal" aria-controls="keyboard" aria-label="Keyboard height" tabindex="0" title="Drag to change the keyboard's height; double-tap to reset"><span></span></div>
+      <div id="keys-pan" class="keys-pan" role="scrollbar" aria-orientation="horizontal" aria-controls="keys-scroll" aria-label="Part of the keyboard shown" aria-valuemin="0" aria-valuemax="100" tabindex="0" title="Drag to move along the keyboard" hidden><span id="keys-thumb"></span></div>
+      <div id="keys-scroll" class="keys-scroll"><div id="keys-stage">
         <canvas id="falling" class="block h-24 w-full bg-canvas/60 sm:h-28" aria-hidden="true"></canvas>
-        <p class="pointer-events-none absolute bottom-1.5 left-2 flex max-w-[calc(100%-1rem)] items-baseline gap-3 overflow-hidden rounded-md bg-panel/90 px-2 py-0.5 text-xs font-bold text-danger shadow-sm empty:hidden">
+        <div class="keys-box border-t-2 border-danger/70 px-1 pb-1">
+          <div class="keys" id="keys" role="group" aria-label="Piano keyboard, A0 to C8" title="Click a key to hear it"></div>
+        </div>
+      </div></div>
+        <p class="pointer-events-none absolute bottom-[calc(var(--key-h)+0.5rem)] left-2 z-10 flex max-w-[calc(100%-1rem)] items-baseline gap-3 overflow-hidden rounded-md bg-panel/90 px-2 py-0.5 text-xs font-bold text-danger shadow-sm empty:hidden">
           <span id="measure-label"></span>
           <span id="now" class="flex gap-2 font-semibold text-ink-soft" aria-live="off"></span>
         </p>
-      </div>
-      <div class="h-24 border-t-2 border-danger/70 px-1 pb-1 sm:h-28">
-        <div class="keys" id="keys" role="group" aria-label="Piano keyboard, A0 to C8" title="Click a key to hear it"></div>
-      </div>
     </div>
   </footer>
 

@@ -118,7 +118,8 @@ export function initScans(open: (meta: ScoreMeta) => Promise<void>): void {
 }
 
 export async function addScan(file: File): Promise<void> {
-  const key = crypto.randomUUID().replaceAll("-", "");
+  // Not randomUUID: browsers withhold it on plain http, which is how a tablet reaches the app
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
   origin.set(key);
   uploads.set(key, { name: file.name, percent: 0 });
   draw();

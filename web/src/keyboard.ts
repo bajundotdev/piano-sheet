@@ -19,6 +19,15 @@ export function keySpan(p: number): { x: number; w: number } {
   return { x: (left * WHITE_W - WHITE_W * 0.31) / 100, w: (WHITE_W * 0.62) / 100 };
 }
 
+const SWIPE_WAIT_MS = 70;
+let swipe = false;
+
+/** Whether a sideways swipe on the keys slides the keyboard (touch), instead of playing a glissando. */
+export function setSwipe(on: boolean): void {
+  swipe = on;
+  el.keys.classList.toggle("swipe", on);
+}
+
 export function buildKeyboard(onPress: (pitch: number) => void): void {
   const frag = document.createDocumentFragment();
   for (let p = LOW; p <= HIGH; p++) {
@@ -40,32 +49,53 @@ export function buildKeyboard(onPress: (pitch: number) => void): void {
   }
   el.keys.replaceChildren(frag);
 
-  let down = false;
-  let last = 0;
-  const hitAt = (target: Element | null) => {
+  // While the keyboard can slide, the browser takes a sideways swipe over (pointercancel), so a touch waits a moment
+  // before it sounds: a swipe stays silent, and a tap shorter than the wait plays as it lifts.
+  const waiting = new Map<number, { timer: ReturnType<typeof setTimeout>; play: () => void }>();
+  const settle = (id: number, play: boolean) => {
+    const w = waiting.get(id);
+    if (!w) return;
+    clearTimeout(w.timer);
+    waiting.delete(id);
+    if (play) w.play();
+  };
+  // Each finger keeps its own key, so chords and several glissandos at once work on a touch screen.
+  const held = new Map<number, number>();
+  const hitAt = (id: number, target: Element | null) => {
     const p = Number(target?.closest<HTMLElement>("[data-p]")?.dataset.p);
-    if (p && p !== last) {
-      last = p;
+    if (p && p !== held.get(id)) {
+      held.set(id, p);
       onPress(p);
+      if (held.size > 1 && el.audio.paused) paintKeys([...held.values()].filter(Boolean).map((pitch) => ({ pitch })));
     }
   };
   el.keys.addEventListener("pointerdown", (e) => {
     if (e.button > 0) return;
+    held.set(e.pointerId, 0);
+    const play = () => hitAt(e.pointerId, e.target as Element | null);
+    if (swipe && e.pointerType !== "mouse") {
+      const id = e.pointerId;
+      waiting.set(id, { play, timer: setTimeout(() => settle(id, true), SWIPE_WAIT_MS) });
+      return;
+    }
     e.preventDefault();
-    down = true;
-    last = 0;
-    hitAt(e.target as Element | null);
+    play();
   });
   el.keys.addEventListener("pointermove", (e) => {
-    if (down) hitAt(document.elementFromPoint(e.clientX, e.clientY));
+    if (swipe && e.pointerType !== "mouse") return; // moving sideways slides the keyboard
+    if (held.has(e.pointerId)) hitAt(e.pointerId, document.elementFromPoint(e.clientX, e.clientY));
   });
-  const release = () => {
-    down = false;
-    last = 0;
+  const release = (e: PointerEvent) => {
+    settle(e.pointerId, e.type === "pointerup");
+    held.delete(e.pointerId);
   };
   addEventListener("pointerup", release);
   addEventListener("pointercancel", release);
-  addEventListener("blur", release);
+  addEventListener("blur", () => {
+    for (const id of [...waiting.keys()]) settle(id, false);
+    held.clear();
+  });
+  el.keys.addEventListener("contextmenu", (e) => e.preventDefault()); // a long press is a held note
 }
 
 export function setKeyLabels(mode: "white" | "all" | "off"): void {

@@ -134,6 +134,23 @@
 }
 
 /* ---------- keyboard ---------- */
+#keyboard { --key-h: 112px; }
+.keys-box { height: var(--key-h); }
+.keys-scroll { overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain; scrollbar-width: none; touch-action: pan-x; }
+.keys-scroll::-webkit-scrollbar { display: none; }
+.keys-grip { display: grid; place-items: center; height: 14px; cursor: ns-resize; touch-action: none; user-select: none; }
+.keys-grip span { width: 44px; height: 4px; border-radius: 999px; background: var(--color-line); }
+.keys-grip:hover span, .keys-grip.dragging span { background: var(--color-accent); }
+.keys-pan { position: relative; height: 16px; margin: 0 4px 4px; border-radius: 6px; background: var(--color-accent-soft); cursor: grab; touch-action: none; user-select: none; }
+.keys-pan span { position: absolute; top: 0; bottom: 0; border-radius: inherit; background: var(--color-accent); opacity: .75; }
+@media (any-pointer: coarse) {
+  .keys-grip { height: 28px; }
+  .keys-grip span { width: 64px; height: 6px; }
+  .keys-pan { height: 28px; }
+}
+.keys.swipe { touch-action: pan-x !important; }
+.keys.roomy .w { font-size: 12px; padding-bottom: 6px; }
+.keys.roomy .b { font-size: 10px; padding-bottom: 6px; }
 .keys { position: relative; height: 100%; user-select: none; touch-action: none; }
 .keys .w {
   position: absolute; top: 0; bottom: 0;
@@ -174,7 +191,7 @@
 
 /* 52 white keys don't fit a letter each on a phone: keep the C labels only */
 @media (max-width: 767px) {
-  .keys:not(.labels-all) .w:not([data-c]) span { display: none; }
+  .keys:not(.labels-all):not(.roomy) .w:not([data-c]) span { display: none; }
 }
 
 /* ---------- scan progress ---------- */
