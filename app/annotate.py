@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import config
+from . import config, lyrics
 from .config import OLLAMA_MODEL, OLLAMA_URL
 
 log = logging.getLogger(__name__)
@@ -189,6 +189,10 @@ _MERGEABLE_PREFIXES: frozenset[str] = frozenset(
         "adagio",
     }
 )
+
+# Dynamics, hairpins and tempo words on scores of several pages. Off: on three real scores most of the hairpins found
+# were ties and beams, which spoils expressive playback. The heading, the opening tempo and the lyrics are always read.
+PDF_MARKINGS = os.environ.get("PDF_MARKINGS", "0") == "1"
 
 _ocr_engine: Any = None
 _ocr_lock = threading.Lock()
@@ -2268,6 +2272,44 @@ def _write_xml_atomic(tree: ET.ElementTree, xml_path: Path) -> None:
         raise
 
 
+def _add_lyrics(scan_path: Path, root: ET.Element, pages: list[Any]) -> dict[str, int]:
+    """The lyrics are extra: whatever goes wrong with them, the notes are kept."""
+    try:
+        texts = lyrics.texts_of(scan_path, PDF_RENDER_DPI, _crop_offsets(scan_path))
+        ocr = None if texts and all(texts) else _get_ocr_engine()
+        sung = lyrics.add_lyrics(root, pages, texts, ocr)
+    except Exception:
+        log.exception("The lyrics of %s couldn't be read", scan_path.name)
+        return {"placed": 0, "missed": 0}
+    if sung["placed"] or sung["missed"]:
+        log.info("Lyrics of %s: %d syllables placed, %d not", scan_path.name, sung["placed"], sung["missed"])
+    return sung
+
+
+def _crop_offsets(scan_path: Path) -> list[tuple[float, float]]:
+    """Where homr's crop of each PDF page starts."""
+    if scan_path.suffix.lower() != ".pdf":
+        return []
+    import cv2
+    import numpy as np
+    import pypdfium2 as pdfium
+
+    try:
+        from homr.autocrop import autocrop_with_offset
+    except ImportError:
+        return []
+    pdf = pdfium.PdfDocument(str(scan_path))
+    try:
+        offsets = []
+        for page in pdf:
+            bgr = cv2.cvtColor(np.array(page.render(scale=PDF_RENDER_DPI / 72.0).to_pil().convert("RGB")), cv2.COLOR_RGB2BGR)
+            _, (x, y) = autocrop_with_offset(bgr)
+            offsets.append((float(x), float(y)))
+        return offsets
+    finally:
+        pdf.close()
+
+
 def enrich_scan_musicxml(
     scan_path: Path,
     xml_path: Path,
@@ -2295,23 +2337,22 @@ def enrich_scan_musicxml(
         evidence = " ".join([root.findtext("work/work-title") or "", *(b.text for b in boxes)])
         heading = read_heading(pages[0], evidence, ollama_url=resolved_url or "", ollama_model=resolved_model or "")
         _set_heading(root, heading)
-    if not anchors:
-        # homr drops its note positions when it merges PDF pages, so only the opening tempo can be placed:
-        # skip minutes of OCR and vision-model work on the rest.
-        log.info("No note positions in %s; only its heading and opening tempo are read", xml_path.name)
+    sung = _add_lyrics(scan_path, root, pages)
+    if not anchors or (len(pages) > 1 and not PDF_MARKINGS):
         opening = _opening_tempo(pages[0], boxes) if pages else []
-        injected = inject_annotations_into_musicxml(root, anchors, opening)
-        if injected or heading:
+        injected = inject_annotations_into_musicxml(root, [], opening)
+        if injected or heading or sung["placed"]:
             _write_xml_atomic(tree, xml_path)
         labels = list(dict.fromkeys(i["label"] for i in injected))
         return {
             "path": str(xml_path),
             "pages": len(pages),
-            "anchors": 0,
+            "anchors": len(anchors),
             "added": len(injected),
             "annotations": labels,
             "items": injected,
             "heading": heading,
+            "lyrics": sung,
         }
     anchors_by_page: dict[int, list[NoteAnchor]] = {}
     for a in anchors:
@@ -2325,12 +2366,13 @@ def enrich_scan_musicxml(
                 page_idx,
                 anchors_by_page.get(page_idx, []),
                 ollama_url=ollama_url,
-                ollama_model=ollama_model,
+                # The vision model takes about a quarter of a minute a page and adds little to what OCR finds
+                ollama_model=ollama_model if len(pages) == 1 else "",
             )
         )
 
     injected = inject_annotations_into_musicxml(root, anchors, all_detections)
-    if injected or heading:
+    if injected or heading or sung["placed"]:
         _write_xml_atomic(tree, xml_path)
 
     dedup_labels: list[str] = []
@@ -2349,4 +2391,5 @@ def enrich_scan_musicxml(
         "annotations": dedup_labels,
         "items": injected,
         "heading": heading,
+        "lyrics": sung,
     }

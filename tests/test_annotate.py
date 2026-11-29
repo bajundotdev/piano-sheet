@@ -266,8 +266,9 @@ def test_tier1_rapidocr_and_opencv_enrich_musicxml_valid_in_music21_and_verovio(
     assert midi_data.startswith(b"MThd")
 
 
-def test_multipage_pdf_and_imgpos_page_reset(tmp_path: Path):
+def test_multipage_pdf_and_imgpos_page_reset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Verify 2-page PDF rendering + negative-y imgpos page resets snap Page 2 marks to Measures 3-4."""
+    monkeypatch.setattr(annotate, "PDF_MARKINGS", True)
     w, h = 1600, 1000
     font = ImageFont.load_default(size=36)
 
