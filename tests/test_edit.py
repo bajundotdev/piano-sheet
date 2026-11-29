@@ -134,7 +134,7 @@ def test_other_voices_stay_where_they_are():
     edit.apply(root, "a", "type", "half")
     assert [(x[0], x[1], x[2]) for x in bar(root) if x[0] in "xy"] == [("x", 0, 2), ("y", 2, 2)]
     edit.apply(root, "x", "type", "quarter")
-    assert [(x[0], x[1]) for x in bar(root)] == [("a", 0), ("b", 2), ("c", 3), ("d", 4), ("x", 0), ("y", 1)]
+    assert [(x[0], x[1]) for x in bar(root)] == [("a", 0), ("b", 2), ("c", 3), ("d", 4), ("x", 0), ("y", 2)], "a lower voice keeps its times"
 
 
 def test_a_tuplet_note_given_a_plain_value_leaves_the_tuplet():
@@ -149,7 +149,7 @@ def test_beams_follow_the_beat():
     root = score(eighths)
     edit.apply(root, "b", "rest")
     states = {x: note(root, x).findtext("beam") for x in "abcdefgh"}
-    assert states == {"a": None, "b": None, "c": "begin", "d": "end", "e": "begin", "f": "end", "g": "begin", "h": "end"}
+    assert states == {"a": None, "b": None, "c": "begin", "d": "end", "e": "begin", "f": "continue", "g": "continue", "h": "end"}
     compound = score("".join(n(x, dur=2, kind="eighth") for x in "abcdef"), time="6/8")
     edit.apply(compound, "a", "dot")
     edit.apply(compound, "a", "dot")

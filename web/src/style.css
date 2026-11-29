@@ -152,6 +152,8 @@
   .edit-bar > * { flex: none; }
   .edit-note { order: -1; max-width: 42vw; font-size: 12px; line-height: 1.25; }
 }
+#score.placing .page { cursor: crosshair; }
+.edit-choice { max-width: 6.5rem; background: var(--color-panel); font-size: 13px; }
 #score.editing g.note, #score.editing g.rest, #score.editing g.mRest { cursor: pointer; touch-action: none; }
 .page .edit-selected, .page .edit-selected * { fill: var(--color-danger) !important; stroke: var(--color-danger); color: var(--color-danger); }
 .edit-ghost { position: absolute; z-index: 3; width: 14px; height: 10px; border-radius: 50%; background: var(--color-danger); opacity: .55; pointer-events: none; transform: translate(-50%, -50%) rotate(-20deg); }

@@ -1,4 +1,5 @@
 // Correcting notes on the sheet: choose a note or rest, then drag it, use the keys or the buttons, or press a piano key.
+// With "Place" on, a click on a staff puts a note there: its height gives the pitch, its place in the bar the beat.
 // The server changes the MusicXML; the sheet is drawn again and the piano is rendered anew when it is next played.
 
 import { api, postJson } from "./api";
@@ -33,8 +34,18 @@ let counts = { undo: 0, redo: 0 };
 let busy: Promise<unknown> = Promise.resolve();
 let tools: Record<string, HTMLButtonElement> = {};
 let noteLine: HTMLParagraphElement;
+const choices: HTMLSelectElement[] = [];
 
 const TYPES = ["whole", "half", "quarter", "eighth", "16th", "32nd"] as const;
+const QUARTERS = [4, 2, 1, 0.5, 0.25, 0.125];
+const CLEFS = { treble: "Treble", treble8vb: "Treble 8vb", bass: "Bass", alto: "Alto", tenor: "Tenor" } as const;
+const KEYS = ["C\u266D", "G\u266D", "D\u266D", "A\u266D", "E\u266D", "B\u266D", "F", "C", "G", "D", "A", "E", "B", "F\u266F", "C\u266F"];
+/** The note that a click puts on the staff. */
+const pen = { type: 2, dots: 0, voice: 1 };
+let placing = false;
+let choosing = false; // this press chose a note, so its click doesn't place one
+let ghost: HTMLElement | null = null;
+
 const NAMES = ["Whole", "Half", "Quarter", "Eighth", "Sixteenth", "Thirty-second"];
 
 export const isEditing = (): boolean => on;
@@ -72,7 +83,8 @@ function stop(): void {
   selected = null;
   el.editBtn.setAttribute("aria-pressed", "false");
   el.editBar.hidden = true;
-  el.score.classList.remove("editing");
+  el.score.classList.remove("editing", "placing");
+  setPlacing(false);
   clearMarks();
   hidePrint();
 }
@@ -97,19 +109,23 @@ function queue(run: () => Promise<void>): Promise<void> {
   return next;
 }
 
+/** Show what the server made of a correction. */
+async function took(s: EditState, sound: boolean): Promise<void> {
+  state.audioStale = true;
+  selected = s.selected ?? selected;
+  await hooks.redraw();
+  take(s);
+  showSelection();
+  setStatus("");
+  if (sound) play();
+}
+
 function change(op: string, value: number | string | null = null, sound = true): void {
   void queue(async () => {
     const id = state.id;
     if (!on || !selected || !id) return;
     const s = await postJson<EditState>(`/api/scores/${id}/edit/note`, { note: selected, op, value });
-    if (id !== state.id) return;
-    state.audioStale = true;
-    selected = s.selected ?? selected;
-    await hooks.redraw();
-    take(s);
-    showSelection();
-    setStatus("");
-    if (sound) play();
+    if (id === state.id) await took(s, sound);
   });
 }
 
@@ -164,6 +180,8 @@ function noteAt(x: number, y: number, reach: number): SVGGElement | null {
   let best: SVGGElement | null = null;
   let least = reach;
   for (const node of notesOnSheet()) {
+    // A note can be put on a rest, and in unison with the other voice
+    if (placing && (!node.classList.contains("note") || voiceOf(node) !== pen.voice)) continue;
     const b = headBox(node);
     const d = Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom));
     if (d < least) {
@@ -197,14 +215,25 @@ function showSelection(): void {
     else if (name === "redo") b.disabled = !counts.redo;
     else if (name === "next") b.disabled = !state.info?.checkBars?.length;
     else if (name === "print") b.setAttribute("aria-pressed", String(printWanted()));
-    else if (name !== "done") b.disabled = !node || (isRest && ["step-up", "step-down", "sharp", "flat", "natural", "tie"].includes(name));
+    else if (name === "place") b.setAttribute("aria-pressed", String(placing));
+    else if (name === "voice1" || name === "voice2") {
+      b.disabled = !placing && (!node || isRest);
+      b.setAttribute("aria-pressed", String((placing ? pen.voice : node ? voiceNow() : 0) === Number(name.slice(-1))));
+    } else if (placing && (name === "dot" || (TYPES as readonly string[]).includes(name))) {
+      b.disabled = false;
+      b.setAttribute("aria-pressed", String(name === "dot" ? pen.dots > 0 : TYPES[pen.type] === name));
+    } else if (name !== "done") b.disabled = !node || (isRest && ["step-up", "step-down", "sharp", "flat", "natural", "tie", "tie-all", "chord", "beam", "stem"].includes(name));
   }
+  if (!placing) for (const n of [...TYPES, "dot"]) tools[n]?.removeAttribute("aria-pressed");
+  for (const c of choices) c.disabled = !node;
   const i = barIndex();
   const wrong = state.info?.checkBars?.find((b) => b.index === i);
   const bar = measure?.dataset.id ? state.measureNo.get(measure.dataset.id) : undefined;
   noteLine.toggleAttribute("data-bad", Boolean(wrong));
   noteLine.textContent = !node
-    ? "Choose a note or a rest."
+    ? placing
+      ? "Click on a staff to place a note."
+      : "Choose a note or a rest."
     : wrong
       ? `Bar ${bar ?? ""}: ${wrong.parts.map((p) => `part ${p.part} has ${p.got} instead of ${p.want}`).join(", ")}`
       : `Bar ${bar ?? ""} adds up.`;
@@ -214,6 +243,15 @@ function showSelection(): void {
     const d = el.desk.getBoundingClientRect();
     if (r.bottom < d.top + 20 || r.top > d.bottom - 20) measure.scrollIntoView({ block: "center" });
   }
+}
+
+/** 1 for the upper voice of its staff, 2 for the lower. */
+const voiceNow = (): number => voiceOf(nodeOf(selected));
+
+function voiceOf(node: SVGGElement | null): number {
+  const layer = node?.closest("g.layer");
+  const staff = layer?.closest("g.staff");
+  return layer && staff ? [...staff.querySelectorAll(":scope > g.layer")].indexOf(layer) + 1 || 1 : 1;
 }
 
 function barIndex(): number {
@@ -249,6 +287,149 @@ function nextToCheck(): void {
   measure?.scrollIntoView({ block: "center" });
 }
 
+// ---------- placing ----------
+
+interface Layout {
+  length: number;
+  notes: Record<string, number>;
+}
+
+function setPlacing(to: boolean): void {
+  placing = to && on;
+  el.score.classList.toggle("placing", placing);
+  if (!placing) hideGhost();
+}
+
+function hideGhost(): void {
+  ghost?.remove();
+  ghost = null;
+}
+
+const lineHeights = (staff: Element): number[] =>
+  [...staff.querySelectorAll<SVGPathElement>(":scope > path")].slice(0, 5)
+    .map((l) => l.getBoundingClientRect()).map((b) => (b.top + b.bottom) / 2).sort((a, b) => a - b);
+
+interface Spot {
+  staff: SVGGElement;
+  position: number;
+  /** The middle of the notehead that would be put there. */
+  y: number;
+  height: number;
+}
+
+/** The staff at a point, and the step on it. */
+function spotAt(x: number, y: number): Spot | null {
+  let best: Spot | null = null;
+  let least = Infinity;
+  for (const measure of el.score.querySelectorAll<SVGGElement>("g.measure")) {
+    const box = measure.getBoundingClientRect();
+    if (x < box.left || x > box.right || y < box.top - 80 || y > box.bottom + 80) continue;
+    for (const staff of measure.querySelectorAll<SVGGElement>(":scope > g.staff")) {
+      const lines = lineHeights(staff);
+      if (lines.length !== 5) continue;
+      const span = staff.querySelector(":scope > path")!.getBoundingClientRect();
+      if (x < span.left || x > span.right) continue;
+      const height = (lines[4]! - lines[0]!) / 8;
+      const away = Math.max(lines[0]! - y, 0, y - lines[4]!);
+      if (away >= least || away > 11 * height) continue;
+      least = away;
+      const position = Math.round((lines[4]! - y) / height);
+      best = { staff, position, height, y: lines[4]! - position * height };
+    }
+  }
+  return best;
+}
+
+/** The beat at a point of a bar: that of the notes above or below it, or between them. */
+function onsetAt(measure: SVGGElement, x: number, layout: Layout): number {
+  const columns = new Map<number, number[]>();
+  let head = 10;
+  for (const node of measure.querySelectorAll<SVGGElement>("g.note, g.rest")) {
+    const at = layout.notes[node.dataset.id ?? ""];
+    if (at === undefined) continue;
+    const box = headBox(node);
+    if (node.classList.contains("note")) head = box.width;
+    columns.set(at, [...(columns.get(at) ?? []), box.left + box.width / 2]);
+  }
+  const points = [...columns].map(([at, xs]) => [at, xs.reduce((a, b) => a + b) / xs.length] as [number, number]).sort((a, b) => a[0] - b[0]);
+  const box = measure.getBoundingClientRect();
+  if (points[0]?.[0] !== 0) points.unshift([0, points.length ? Math.min(points[0]![1] - head, box.left + 3 * head) : box.left + 3 * head]);
+  if (points.at(-1)![0] < layout.length) points.push([layout.length, box.right]);
+  for (const [at, px] of points) if (at < layout.length && Math.abs(px - x) < head) return at;
+  const xOf = (t: number): number => {
+    const i = Math.max(1, points.findIndex(([at]) => at >= t));
+    const [t0, x0] = points[i - 1]!, [t1, x1] = points[i] ?? points[i - 1]!;
+    return t1 === t0 ? x0 : x0 + ((t - t0) / (t1 - t0)) * (x1 - x0);
+  };
+  const step = Math.min(0.5, QUARTERS[pen.type]!);
+  let best = 0, least = Infinity;
+  for (let t = 0; t < layout.length; t += step) {
+    const d = Math.abs(xOf(t) - x);
+    if (d < least) [best, least] = [t, d];
+  }
+  return best;
+}
+
+function placeAt(x: number, y: number): void {
+  void queue(async () => {
+    const spot = on ? spotAt(x, y) : null;
+    const measure = spot?.staff.closest<SVGGElement>("g.measure");
+    const id = state.id;
+    if (!spot || !measure || !id) return;
+    const bar = [...el.score.querySelectorAll("g.measure")].indexOf(measure);
+    const staff = [...measure.querySelectorAll(":scope > g.staff")].indexOf(spot.staff) + 1;
+    const layout = await api<Layout>(`/api/scores/${id}/edit/bar/${bar}`);
+    const onset = onsetAt(measure, x, layout);
+    const s = await postJson<EditState>(`/api/scores/${id}/edit/place`, {
+      bar, staff, onset, position: spot.position, type: TYPES[pen.type], dots: pen.dots, voice: pen.voice,
+    });
+    if (id === state.id) await took(s, true);
+  });
+}
+
+function showGhost(e: PointerEvent): void {
+  const spot = placing && e.pointerType === "mouse" && !noteAt(e.clientX, e.clientY, 0.5) ? spotAt(e.clientX, e.clientY) : null;
+  const page = spot?.staff.closest<HTMLElement>(".page");
+  if (!spot || !page) {
+    hideGhost();
+    return;
+  }
+  ghost ??= h("div", { class: "edit-ghost" });
+  if (ghost.parentElement !== page) page.append(ghost);
+  const p = page.getBoundingClientRect();
+  ghost.style.left = `${e.clientX - p.left}px`;
+  ghost.style.top = `${spot.y - p.top}px`;
+}
+
+/** The voice of the notes to place, or of the chosen note. */
+function setVoice(voice: number): void {
+  if (placing) {
+    pen.voice = voice;
+    showSelection();
+  } else change("voice", voice, false);
+}
+
+function setLength(i: number): void {
+  if (!placing) return change("type", TYPES[i]!);
+  pen.type = i;
+  showSelection();
+}
+
+function setDot(): void {
+  if (!placing) return change("dot");
+  pen.dots = pen.dots ? 0 : 1;
+  showSelection();
+}
+
+/** The other side for the stem. */
+function flipStem(): void {
+  const node = nodeOf(selected);
+  const stem = (node?.closest("g.chord") ?? node)?.querySelector("g.stem")?.getBoundingClientRect();
+  if (!node || !stem) return;
+  const head = headBox(node);
+  change("stem", (stem.top + stem.bottom) / 2 < (head.top + head.bottom) / 2 ? "down" : "up", false);
+}
+
 // ---------- dragging ----------
 
 /** Half the distance between two staff lines on screen: one step up or down. */
@@ -260,8 +441,11 @@ function stepHeight(node: SVGGElement): number {
 
 function onPointerDown(e: PointerEvent): void {
   if (!on || e.button > 0 || !e.isPrimary) return;
-  const node = noteAt(e.clientX, e.clientY, e.pointerType === "mouse" ? 8 : 22);
+  // While placing, only a notehead itself is chosen: next to it, a click makes another note
+  const node = noteAt(e.clientX, e.clientY, placing ? 0.5 : e.pointerType === "mouse" ? 8 : 22);
+  choosing = Boolean(node);
   if (!node) return;
+  hideGhost();
   e.preventDefault();
   const id = node.dataset.id ?? null;
   select(id, true);
@@ -270,18 +454,18 @@ function onPointerDown(e: PointerEvent): void {
   const box = headBox(node);
   const page = node.closest<HTMLElement>(".page");
   let steps = 0;
-  let ghost: HTMLElement | null = null;
+  let shadow: HTMLElement | null = null;
   const onMove = (m: PointerEvent) => {
     if (m.pointerId !== e.pointerId) return;
     steps = Math.round((e.clientY - m.clientY) / height);
-    if (!ghost && steps && page) {
-      ghost = h("div", { class: "edit-ghost" });
-      page.append(ghost);
+    if (!shadow && steps && page) {
+      shadow = h("div", { class: "edit-ghost" });
+      page.append(shadow);
     }
-    if (ghost && page) {
+    if (shadow && page) {
       const p = page.getBoundingClientRect();
-      ghost.style.left = `${box.left + box.width / 2 - p.left}px`;
-      ghost.style.top = `${box.top + box.height / 2 - p.top - steps * height}px`;
+      shadow.style.left = `${box.left + box.width / 2 - p.left}px`;
+      shadow.style.top = `${box.top + box.height / 2 - p.top - steps * height}px`;
     }
   };
   const onUp = (m: PointerEvent) => {
@@ -289,7 +473,7 @@ function onPointerDown(e: PointerEvent): void {
     removeEventListener("pointermove", onMove);
     removeEventListener("pointerup", onUp);
     removeEventListener("pointercancel", onUp);
-    ghost?.remove();
+    shadow?.remove();
     if (m.type === "pointerup" && steps) change("step", steps);
   };
   addEventListener("pointermove", onMove);
@@ -329,20 +513,25 @@ function onKey(e: KeyboardEvent): void {
     ArrowRight: () => move(1),
     ArrowUp: () => change("step", e.shiftKey ? 7 : 1),
     ArrowDown: () => change("step", e.shiftKey ? -7 : -1),
-    ".": () => change("dot"),
+    ".": setDot,
     "#": () => change("alter", 1),
     b: () => change("alter", -1),
     n: () => change("alter", 0),
     r: () => change("rest"),
-    t: () => change("tie"),
+    t: () => change(e.shiftKey ? "tie-all" : "tie", null, false),
+    a: () => { setPlacing(!placing); showSelection(); },
+    v: () => setVoice((placing ? pen.voice : voiceNow()) === 1 ? 2 : 1),
+    c: () => change("chord", e.shiftKey ? -2 : 2),
+    j: () => change("beam", null, false),
+    s: flipStem,
     Enter: () => change("insert"),
     Delete: () => change("delete", null, false),
     Backspace: () => change("delete", null, false),
-    Escape: () => (selected ? select(null) : void finish()),
+    Escape: () => placing ? (setPlacing(false), showSelection()) : (selected ? select(null) : void finish()),
     e: () => void finish(),
     p: () => { togglePrint(); showSelection(); },
   };
-  TYPES.forEach((t, i) => (act[String(i + 1)] = () => change("type", t)));
+  TYPES.forEach((_, i) => (act[String(i + 1)] = () => setLength(i)));
   const run = act[e.key] ?? act[e.key.toLowerCase()];
   if (!run || (e.target instanceof HTMLButtonElement && e.key === "Enter")) return;
   stopHere();
@@ -371,6 +560,27 @@ function tool(name: string, label: string, content: string, act: () => void): HT
   return b;
 }
 
+/** A list whose choice is a correction. */
+function choice(op: string, label: string, name: string, options: [string, string][]): HTMLSelectElement {
+  const s = h("select", { class: "edit-tool edit-choice", title: label });
+  s.setAttribute("aria-label", label);
+  const add = (value: string, text: string) => {
+    const o = h("option", { value });
+    o.textContent = text;
+    s.append(o);
+  };
+  add("", name);
+  for (const [value, text] of options) add(value, text);
+  s.addEventListener("change", () => {
+    const value = s.value;
+    s.value = "";
+    s.blur();
+    if (value) change(op, op === "key" ? Number(value) : value, false);
+  });
+  choices.push(s);
+  return s;
+}
+
 function buildBar(): void {
   tools = {};
   const group = (label: string, ...buttons: HTMLElement[]) => {
@@ -383,8 +593,12 @@ function buildBar(): void {
   noteLine.setAttribute("role", "status");
   el.editBar.replaceChildren(
     group("Length",
-      ...TYPES.map((t, i) => tool(t, `${NAMES[i]} (${i + 1})`, noteIcon(i), () => change("type", t))),
-      tool("dot", "Dot (.)", "<b>&middot;</b> dot", () => change("dot"))),
+      ...TYPES.map((t, i) => tool(t, `${NAMES[i]} (${i + 1})`, noteIcon(i), () => setLength(i))),
+      tool("dot", "Dot (.)", "<b>&middot;</b> dot", setDot)),
+    group("Place",
+      tool("place", "Place notes by clicking on a staff (A)", "Place", () => { setPlacing(!placing); showSelection(); }),
+      tool("voice1", "Upper voice (V)", "Voice 1", () => setVoice(1)),
+      tool("voice2", "Lower voice (V)", "Voice 2", () => setVoice(2))),
     group("Pitch",
       tool("step-up", "Up (arrow up)", "&uarr;", () => change("step", 1)),
       tool("step-down", "Down (arrow down)", "&darr;", () => change("step", -1)),
@@ -393,13 +607,20 @@ function buildBar(): void {
       tool("natural", "Natural (N)", "&#9838;", () => change("alter", 0))),
     group("Notes",
       tool("rest", "Rest or note (R)", "Rest", () => change("rest")),
-      tool("tie", "Tie to the next note (T)", "Tie", () => change("tie")),
+      tool("chord", "Another note above, for a chord (C; below with Shift C)", "Chord", () => change("chord", 2)),
+      tool("tie", "Tie to the next note (T)", "Tie", () => change("tie", null, false)),
+      tool("tie-all", "Tie every note of the chord (Shift T)", "Tie all", () => change("tie-all", null, false)),
+      tool("beam", "Join the beam with the next note, or split it (J)", "Beam", () => change("beam", null, false)),
+      tool("stem", "Stem to the other side (S)", "Stem", flipStem),
       tool("insert", "Add a note after it (Enter)", "+ Note", () => change("insert")),
       tool("delete", "Take it out (Delete)", "Delete", () => change("delete", null, false))),
     group("History",
       tool("undo", "Undo (Cmd or Ctrl Z)", "Undo", () => stepHistory("undo")),
       tool("redo", "Redo (Shift Cmd or Ctrl Z)", "Redo", () => stepHistory("redo")),
       tool("reset", "This bar back to how it was read", "Reset bar", resetBar)),
+    group("From this bar",
+      choice("clef", "Clef from this bar on; the notes keep their place on the staff", "Clef", Object.entries(CLEFS)),
+      choice("key", "Key of this part from this bar on", "Key", KEYS.map((k, i) => [String(i - 7), `${k} major`]))),
     noteLine,
     group("Bars",
       tool("print", "Show the bar as it is printed (P)", "Print", () => { togglePrint(); showSelection(); }),
@@ -417,10 +638,17 @@ export function initEdit(h_: Hooks): void {
   // A finger beside a note drags it; anywhere else it scrolls the page
   el.score.addEventListener("touchstart", (e) => {
     const t = e.touches.length === 1 ? e.touches[0] : undefined;
-    if (on && t && noteAt(t.clientX, t.clientY, 22)) e.preventDefault();
+    if (on && t && noteAt(t.clientX, t.clientY, placing ? 0.5 : 22)) e.preventDefault();
   }, { passive: false });
   // A click on a note chooses it, and doesn't play and seek as it does otherwise
-  el.score.addEventListener("click", (e) => on && e.stopImmediatePropagation(), true);
+  el.score.addEventListener("click", (e) => {
+    if (!on) return;
+    e.stopImmediatePropagation();
+    if (placing && !choosing) placeAt(e.clientX, e.clientY);
+    choosing = false;
+  }, true);
+  el.score.addEventListener("pointermove", showGhost);
+  el.score.addEventListener("pointerleave", hideGhost);
   el.play.addEventListener("click", (e) => {
     if (!state.audioStale || !el.audio.paused) return;
     e.stopImmediatePropagation();

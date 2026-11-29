@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -22,7 +23,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import abc, analysis, barcheck, edit, engrave, omr, printed, synth
+from . import abc, analysis, barcheck, edit, engrave, omr, place, printed, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
@@ -516,6 +517,16 @@ class Correction(BaseModel):
     value: int | str | None = None
 
 
+class NewNote(BaseModel):
+    bar: int = Field(ge=0, le=100_000)
+    staff: int = Field(ge=1, le=200)
+    onset: float = Field(ge=0, le=64)  # in quarters from the start of the bar
+    position: int = Field(ge=-40, le=48)  # in steps from the lowest line
+    type: str = Field(max_length=10)
+    dots: int = Field(default=0, ge=0, le=2)
+    voice: Literal[1, 2] = 1
+
+
 def _editable(d: Path) -> Path:
     src = _source(d)
     if src.suffix.lower() not in (".musicxml", ".xml"):
@@ -626,11 +637,40 @@ def correct_note(score_id: str, body: Correction) -> dict[str, Any]:
         before = src.read_bytes()
         root = ET.fromstring(before, edit.parse())  # noqa: S314
         try:
-            selected = edit.apply(root, body.note, body.op, body.value)
+            selected = place.apply(root, body.note, body.op, body.value)
         except (edit.EditError, ValueError, TypeError) as exc:
             raise HTTPException(422, str(exc)) from exc
         _save_edit(d, src, before, ET.tostring(root, encoding="utf-8", xml_declaration=True))
         _log_edit(d, {"op": body.op, "note": body.note, "value": body.value})
+        return _edit_state(d, src, selected=selected)
+
+
+@app.get("/api/scores/{score_id}/edit/bar/{index}")
+def bar_layout(score_id: str, index: Annotated[int, Path_(ge=0, le=100_000)]) -> dict[str, Any]:
+    """The times of the notes of a bar, for putting another one between them."""
+    with _lock(score_id):
+        root = ET.fromstring(_editable(_score_dir(score_id)).read_bytes(), edit.parse())  # noqa: S314
+    try:
+        return place.layout(root, index)
+    except edit.EditError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/api/scores/{score_id}/edit/place")
+def place_note(score_id: str, body: NewNote) -> dict[str, Any]:
+    """Put a note on a staff, at a time of a bar."""
+    with _lock(score_id):
+        d = _score_dir(score_id)
+        src = _editable(d)
+        before = src.read_bytes()
+        root = ET.fromstring(before, edit.parse())  # noqa: S314
+        try:
+            onset = Fraction(body.onset).limit_denominator(48)
+            selected = place.put(root, body.bar, body.staff, onset, body.position, body.type, body.dots, body.voice)
+        except edit.EditError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        _save_edit(d, src, before, ET.tostring(root, encoding="utf-8", xml_declaration=True))
+        _log_edit(d, {"op": "place", "note": selected, "value": body.model_dump()})
         return _edit_state(d, src, selected=selected)
 
 

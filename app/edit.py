@@ -364,7 +364,10 @@ def _set_length(place: Place, quarters: Fraction) -> None:
         place.bar, place.event, place.note = fresh.bar, fresh.event, fresh.note
         divisions *= factor
     duration = int(quarters * divisions)
-    _shift(place.bar, place.event, duration - place.event.duration)
+    if _is_second(place):
+        _push(place.bar, place.event, place.event.onset + duration)
+    else:
+        _shift(place.bar, place.event, duration - place.event.duration)
     place.event.duration = duration
     for note in place.event.notes:
         element = note.find("duration")
@@ -380,6 +383,21 @@ def _again(place: Place) -> Place:
             if note is place.note:
                 return Place(place.part, place.index, bar, event, note)
     raise EditError("This note isn't in the score any more.")
+
+
+def _is_second(place: Place) -> bool:
+    """A lower voice sounds only here and there, so its notes keep their times."""
+    voices = {n.findtext("voice") or "1" for n in place.part.iter("note") if (n.findtext("staff") or "1") == place.event.staff}
+    return place.event.voice != min(voices, key=lambda v: int(v) if v.isdigit() else 99)
+
+
+def _push(bar: Bar, event: Event, end: int) -> None:
+    """Make room up to a time, without moving what is out of the way already."""
+    for other in sorted((e for e in bar.events if e.key == event.key and e is not event and e.onset >= event.onset), key=lambda e: e.onset):
+        if other.onset >= end:
+            break
+        other.onset = end
+        end = other.end
 
 
 def _shift(bar: Bar, event: Event, by: int) -> None:
@@ -417,6 +435,14 @@ def rebeam(part: ET.Element, index: int, bar: Bar, key: tuple[str, str]) -> None
     if beat_type > 4 and not compound:
         beat = Fraction(divisions)
     events = sorted((e for e in bar.events if e.key == key), key=lambda e: e.onset)
+    half = 2 * beat if beat_type == 4 and beats % 2 == 0 else beat
+
+    def unit(event: Event) -> Fraction:
+        """Plain eighths share a beam for two beats of 4/4 and 2/4, anything shorter is beamed by the beat."""
+        here = [e for e in events if e.onset // half == event.onset // half and not e.is_rest]
+        plain = all((e.notes[0].findtext("type") == "eighth" and not e.notes[0].findall("dot")) or e.notes[0].findtext("type") in ("quarter", "half", "whole") for e in here)
+        return Fraction(half if plain else beat)
+
     for event in events:
         for note in event.notes:
             for element in note.findall("beam"):
@@ -433,7 +459,7 @@ def rebeam(part: ET.Element, index: int, bar: Bar, key: tuple[str, str]) -> None
         if event.is_rest or kind not in _BEAMS:
             close()
             continue
-        if group and (event.onset != group[-1].end or event.onset // beat != group[0].onset // beat):
+        if group and (event.onset != group[-1].end or event.onset // unit(event) != group[0].onset // unit(event)):
             close()
         group.append(event)
     close()
@@ -501,15 +527,39 @@ def _tie(note: ET.Element, kind: str) -> None:
     notations.insert(0, ET.Element("tied", type=kind))
 
 
+def tie_candidates(place: Place, step: int) -> list[tuple[ET.Element, ET.Element | None]]:
+    """The notes that follow (or come before) directly, with their bar: of the same voice first, then of the other."""
+    event, bar = place.event, place.bar
+    near, measure = _neighbour(place, step)
+    found: list[tuple[ET.Element, ET.Element | None]] = [(n, measure) for n in (near.notes if near else [])]
+    if step < 0:  # grace notes can be held into the note they lead to
+        found = [(g, bar.element) for g in event.graces] + found
+    inside = [e for e in bar.events if e.staff == event.staff and e.key != event.key]
+    inside = [e for e in inside if (e.onset == event.end if step > 0 else e.end == event.onset)]
+    found += [(n, bar.element) for e in inside for n in e.notes]
+    if not inside and 0 <= place.index + step < len(place.part.findall("measure")):
+        end = max((e.end for e in bar.events), default=0)
+        if event.end == end if step > 0 else event.onset == 0:
+            other = place.part.findall("measure")[place.index + step]
+            events = [e for e in read_bar_safely(other).events if e.staff == event.staff and e.key != event.key]
+            limit = max((e.end for e in events), default=0)
+            found += [(n, other) for e in events if (e.onset == 0 if step > 0 else e.end == limit) for n in e.notes]
+    return found
+
+
+def tie_partner(place: Place, note: ET.Element, step: int, kind: str) -> tuple[ET.Element, ET.Element | None] | None:
+    """The other end of a tie."""
+    pitch = _pitch(note)
+    return next(((n, m) for n, m in tie_candidates(place, step) if _pitch(n) == pitch and kind in _tie_types(n)), None)
+
+
 def _drop_ties(place: Place, note: ET.Element) -> None:
     """A note that changes can't stay tied: the other end goes too."""
-    pitch = _pitch(note)
     for kind, opposite, step in (("start", "stop", 1), ("stop", "start", -1)):
         if kind in _tie_types(note):
-            other, _ = _neighbour(place, step)
-            for candidate in other.notes if other else []:
-                if _pitch(candidate) == pitch:
-                    _untie(candidate, opposite)
+            partner = tie_partner(place, note, step, opposite)
+            if partner is not None:
+                _untie(partner[0], opposite)
             _untie(note, kind)
 
 
@@ -642,13 +692,15 @@ def _op_delete(place: Place, _: Any) -> str:
     voice = sorted((e for e in bar.events if e.key == event.key), key=lambda e: e.onset)
     i = voice.index(event)
     after = voice[i + 1] if i + 1 < len(voice) else (voice[i - 1] if i else None)
-    _shift(bar, event, -event.duration)
+    if not _is_second(place):
+        _shift(bar, event, -event.duration)
     bar.events.remove(event)
     if after is not None:
         after.graces = event.graces + after.graces if voice.index(after) > i else after.graces
         return after.notes[0].get("id") or ""
-    if any(e.staff == event.staff for e in bar.events):
-        return bar.events[0].notes[0].get("id") or ""
+    left = [e for e in bar.events if e.staff == event.staff]
+    if left:
+        return min(left, key=lambda e: abs(e.onset - event.onset)).notes[0].get("id") or ""
     # A bar without anything in it is a bar's rest
     beats, beat_type = meter_at(place.part, place.index)
     duration = int(Fraction(4 * beats, beat_type) * divisions_at(place.part, place.index))
@@ -685,9 +737,12 @@ def _op_insert(place: Place, _: Any) -> str:
             element.text = str(added.duration)
     if "start" in _tie_types(place.note):
         _drop_ties(place, place.note)
-    for other in place.bar.events:
-        if other.key == event.key and other is not event and other.onset >= event.end:
-            other.onset += added.duration
+    if _is_second(place):
+        _push(place.bar, added, added.end)
+    else:
+        for other in place.bar.events:
+            if other.key == event.key and other is not event and other.onset >= event.end:
+                other.onset += added.duration
     place.bar.events.append(added)
     return new.get("id") or ""
 
@@ -701,13 +756,16 @@ def _op_tie(place: Place, _: Any) -> str:
     pitch = _pitch(place.note)
     if pitch is None:
         raise EditError("A rest can't be tied.")
-    following, measure = _neighbour(place, 1)
-    match = next((n for n in (following.notes if following else []) if _pitch(n) == pitch), None)
     if "start" in _tie_types(place.note):
+        partner = tie_partner(place, place.note, 1, "stop")
         _untie(place.note, "start")
-        if match is not None:
-            _untie(match, "stop")
-    elif match is None:
+        if partner is not None:
+            _untie(partner[0], "stop")
+        return place.note.get("id") or ""
+    match, measure = next(
+        ((n, m) for n, m in tie_candidates(place, 1) if _pitch(n) == pitch and "stop" not in _tie_types(n)), (None, None)
+    )
+    if match is None:
         raise EditError("The next note has another pitch, so it can't be tied.")
     else:
         _tie(place.note, "start")
