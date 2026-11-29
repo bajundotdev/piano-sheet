@@ -12,6 +12,7 @@ import { initPlayer, pause, seekBy, seekTo, setAudio, showMeasure, togglePlay } 
 import {
   debounce, hear, initParts, loadInfo, loadScore, render, setExpressive, setTranspose, setZoom,
 } from "./score";
+import { initPrinted } from "./printed";
 import { initSaved } from "./saved";
 import { addScan, initScans } from "./scans";
 import { audibleStaff, state } from "./state";
@@ -427,6 +428,7 @@ initPlayer();
 initParts();
 initFiles();
 initArrange();
+initPrinted();
 initEdit({
   redraw: () => render({ reloadAudio: false, keepPosition: true }),
   withAudio: async (play) => {

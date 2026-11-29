@@ -3,6 +3,7 @@
 
 import { api, postJson } from "./api";
 import { el, h, setStatus } from "./dom";
+import { hidePrint, printWanted, showPrint, togglePrint } from "./printed";
 import { state } from "./state";
 import type { ScoreInfo, ScoreMeta } from "./types";
 
@@ -73,6 +74,7 @@ function stop(): void {
   el.editBar.hidden = true;
   el.score.classList.remove("editing");
   clearMarks();
+  hidePrint();
 }
 
 async function finish(): Promise<void> {
@@ -194,6 +196,7 @@ function showSelection(): void {
     if (name === "undo") b.disabled = !counts.undo;
     else if (name === "redo") b.disabled = !counts.redo;
     else if (name === "next") b.disabled = !state.info?.checkBars?.length;
+    else if (name === "print") b.setAttribute("aria-pressed", String(printWanted()));
     else if (name !== "done") b.disabled = !node || (isRest && ["step-up", "step-down", "sharp", "flat", "natural", "tie"].includes(name));
   }
   const i = barIndex();
@@ -205,6 +208,7 @@ function showSelection(): void {
     : wrong
       ? `Bar ${bar ?? ""}: ${wrong.parts.map((p) => `part ${p.part} has ${p.got} instead of ${p.want}`).join(", ")}`
       : `Bar ${bar ?? ""} adds up.`;
+  showPrint(node ? { bar: i, staff: staffNumber(node), name: bar === undefined ? "" : String(bar) } : null);
   if (measure) {
     const r = measure.getBoundingClientRect();
     const d = el.desk.getBoundingClientRect();
@@ -336,6 +340,7 @@ function onKey(e: KeyboardEvent): void {
     Backspace: () => change("delete", null, false),
     Escape: () => (selected ? select(null) : void finish()),
     e: () => void finish(),
+    p: () => { togglePrint(); showSelection(); },
   };
   TYPES.forEach((t, i) => (act[String(i + 1)] = () => change("type", t)));
   const run = act[e.key] ?? act[e.key.toLowerCase()];
@@ -397,6 +402,7 @@ function buildBar(): void {
       tool("reset", "This bar back to how it was read", "Reset bar", resetBar)),
     noteLine,
     group("Bars",
+      tool("print", "Show the bar as it is printed (P)", "Print", () => { togglePrint(); showSelection(); }),
       tool("next", "The next bar that doesn't add up", "Next to check", nextToCheck),
       tool("done", "Finish correcting (E)", "Done", () => void finish())),
   );

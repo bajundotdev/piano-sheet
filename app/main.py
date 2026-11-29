@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import abc, analysis, barcheck, edit, engrave, omr, synth
+from . import abc, analysis, barcheck, edit, engrave, omr, printed, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
@@ -548,6 +548,52 @@ def _save_edit(d: Path, src: Path, before: bytes, data: bytes) -> None:
         step.unlink(missing_ok=True)
     _write_bytes_atomic(src, data)
     _clear_cache(d)
+
+
+def _scan_of(d: Path) -> Path:
+    meta = _meta(d)
+    scan = d / Path(meta.get("scan") or "").name
+    if not meta.get("scan") or not scan.is_file():
+        raise HTTPException(404, "This score wasn't read from a scan.")
+    return scan
+
+
+@app.get("/api/scores/{score_id}/print")
+def printed_bars(score_id: str) -> dict[str, Any]:
+    """Where every bar of a scan stands on its pages."""
+    d = _score_dir(score_id)
+    scan = _scan_of(d)
+    with _lock(score_id):
+        # As it was read: what is corrected later doesn't move on the page
+        original = d / "edits" / "original.musicxml"
+        src = original if original.exists() else _editable(d)
+        try:
+            return printed.load(d / "print.json", ET.fromstring(src.read_bytes(), edit.parse()), scan)  # noqa: S314
+        except printed.NoPrint as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except Exception as exc:  # a damaged file mustn't get in the way of correcting
+            log.exception("The bars of %s could not be found", scan.name)
+            raise HTTPException(422, "The bars couldn't be found on this scan.") from exc
+
+
+@app.get("/api/scores/{score_id}/print/{page}.jpg")
+def printed_page(score_id: str, page: Annotated[int, Path_(ge=0, le=2000)]) -> FileResponse:
+    """A page of the scan as a picture."""
+    d = _score_dir(score_id)
+    scan = _scan_of(d)
+    kept = d / f"print_{page}.jpg"
+    with _lock(score_id):
+        if not kept.exists():
+            try:
+                if page >= printed.page_count(scan):
+                    raise HTTPException(404, "This scan has no such page.")
+                _write_bytes_atomic(kept, printed.page_jpeg(scan, page))
+            except HTTPException:
+                raise
+            except Exception as exc:
+                log.exception("Page %d of %s could not be drawn", page + 1, scan.name)
+                raise HTTPException(422, "This page couldn't be drawn.") from exc
+    return FileResponse(kept, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @app.post("/api/scores/{score_id}/edit")

@@ -126,6 +126,19 @@
       </div>
     </main>
 
+    <!-- The print of the bar being corrected; printed.ts moves it to where there is room -->
+    <section id="printed" class="printed" aria-label="The printed bar" hidden>
+      <header class="flex items-center gap-1 px-3 py-1.5">
+        <p id="printed-label" class="min-w-0 flex-1 truncate text-sm font-bold" role="status"></p>
+        <button type="button" class="edit-tool" id="printed-all" aria-pressed="false" title="Show every part of the system">All parts</button>
+        <button type="button" class="edit-tool" id="printed-out" aria-label="Smaller print" title="Smaller print">&minus;</button>
+        <button type="button" class="edit-tool" id="printed-in" aria-label="Larger print" title="Larger print">+</button>
+      </header>
+      <div id="printed-view" class="printed-view" tabindex="0" aria-label="Page of the scan">
+        <div id="printed-page" class="printed-page" hidden><img id="printed-img" alt="" draggable="false"><div id="printed-band" class="printed-band"></div></div>
+      </div>
+    </section>
+
     <!-- Side panel: sits beside the sheet only; the keyboard dock below keeps its full width -->
     <aside id="sidebar" class="flex w-[22rem] max-w-[90vw] shrink-0 flex-col border-l border-line bg-panel max-md:absolute max-md:top-[var(--top-h,3.5rem)] max-md:right-0 max-md:bottom-[var(--dock-h,0px)] max-md:z-20 max-md:shadow-2xl" aria-label="Score tools">
       <div role="tablist" aria-label="Panels" class="flex gap-1 overflow-x-auto border-b border-line px-3 pt-3" id="tabs">

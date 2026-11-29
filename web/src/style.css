@@ -156,6 +156,19 @@
 .page .edit-selected, .page .edit-selected * { fill: var(--color-danger) !important; stroke: var(--color-danger); color: var(--color-danger); }
 .edit-ghost { position: absolute; z-index: 3; width: 14px; height: 10px; border-radius: 50%; background: var(--color-danger); opacity: .55; pointer-events: none; transform: translate(-50%, -50%) rotate(-20deg); }
 
+/* ---------- the printed bar ---------- */
+.printed { display: flex; flex-direction: column; min-width: 0; background: var(--color-panel); border-color: var(--color-line); }
+.printed[hidden] { display: none; }
+.printed[data-place="panel"] { flex: none; height: min(20rem, 58%); border-bottom-width: 1px; }
+.printed[data-place="column"] { flex: none; width: 22rem; border-left-width: 1px; }
+.printed[data-place="strip"] { height: 10.5rem; border-bottom-width: 1px; }
+.printed-view { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: #fff; }
+.printed-page { position: relative; }
+.printed-page[hidden] { display: none; }
+.printed-page img { display: block; width: 100%; max-width: none; height: 100%; user-select: none; }
+.printed-band { position: absolute; pointer-events: none; border-radius: 4px; background: rgb(124 92 214 / .1); outline: 2px solid var(--color-accent); }
+.printed-band[data-about] { outline-style: dashed; }
+
 /* ---------- bars to check ---------- */
 .check-band { position: absolute; z-index: 0; pointer-events: none; border-radius: 4px; outline: 2px dashed var(--color-warm); }
 
