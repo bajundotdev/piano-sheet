@@ -238,6 +238,8 @@ def read_lines(root: ET.Element) -> list[Line]:
     for part_no, part in enumerate(root.findall("part")):
         page = 0
         for index, measure in enumerate(part.findall("measure")):
+            if index and measure.find("print[@new-page='yes']") is not None:
+                page += 1
             for child in measure:
                 if child.tag is ET.Comment and (match := _PAGE.match(child.text or "")):
                     page = int(match[1])
@@ -282,26 +284,29 @@ def read_lines(root: ET.Element) -> list[Line]:
 
 
 def _system_starts(root: ET.Element) -> list[int]:
-    """The bars at which a new system starts: where the notes of most parts jump back to the left, or a page starts."""
+    """
+    The bars at which a new system starts: where the notes of most parts that play there jump back to the left or
+    down, or a page starts. In a piano introduction only the piano has a say.
+    """
     votes: dict[int, int] = {}
+    asked: dict[int, int] = {}
     pages: set[int] = set()
-    counted = 0
     for part in root.findall("part"):
         previous: tuple[float, float] | None = None
-        any_x = False
         for index, measure in enumerate(part.findall("measure")):
             at = [m for c in measure.iter() if c.tag is ET.Comment and (m := _IMGPOS.search(c.text or ""))]
-            if any(c.tag is ET.Comment and _PAGE.match(c.text or "") for c in measure):
+            new_page = measure.find("print[@new-page='yes']") is not None
+            if new_page or any(c.tag is ET.Comment and _PAGE.match(c.text or "") for c in measure):
                 pages.add(index)
             if not at:
                 continue
-            any_x = True
             x, y = statistics.median(float(m[1]) for m in at), statistics.median(float(m[2]) for m in at)
+            if previous is not None:  # a part which starts here can't tell
+                asked[index] = asked.get(index, 0) + 1
             if previous is not None and (x < previous[0] - 100 or y > previous[1] + 250):
                 votes[index] = votes.get(index, 0) + 1
             previous = x, y
-        counted += any_x
-    return sorted({0, *pages, *(i for i, v in votes.items() if v * 2 > counted)})
+    return sorted({0, *pages, *(i for i, v in votes.items() if v * 2 > asked[i])})
 
 
 def _place_lines(lines: list[Line], staves: list[Staff]) -> None:

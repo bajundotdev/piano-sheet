@@ -260,3 +260,15 @@ def test_staves_must_be_evenly_spaced():
         cv2.line(page, (100, y), (1500, y), 0, 2)
     assert lyrics.find_staves(page) == []
     assert Staff(0, 80, 20, 0, 100).center == 40
+
+
+def test_systems_of_an_introduction_only_one_part_plays():
+    rest = "<note><rest/><duration>4</duration></note>"
+    piano = [_note(300, 100), _note(900, 100), _note(300, 500), _note(900, 500)]
+    assert lyrics._system_starts(_root([rest] * 4, [rest] * 4, piano)) == [0, 2]
+    # A voice which enters with the new system
+    assert lyrics._system_starts(_root([rest, rest, _note(400, 500), _note(900, 500)], piano)) == [0, 2]
+    # Where others play on, one part alone doesn't make a system
+    steady = [_note(x, 100) for x in (300, 600, 900, 1200)]
+    odd = [_note(x, 100) for x in (300, 600, 200, 1200)]
+    assert lyrics._system_starts(_root(steady, steady, odd)) == [0]

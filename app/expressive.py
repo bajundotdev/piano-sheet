@@ -678,6 +678,7 @@ def _extract_from_musicxml(path: Path, ann: ScoreAnnotations) -> None:
             return staff_offset + max(1, local_s)
 
         open_wedges: dict[str, tuple[float, str, int | None]] = {}
+        wedge_events: list[tuple[float, bool, str, str, int | None]] = []
         open_slurs: dict[tuple[int | None, str], float] = {}
         q_cursor = 0.0
         beats, beat_type = 4, 4
@@ -777,15 +778,9 @@ def _extract_from_musicxml(path: Path, ann: ScoreAnnotations) -> None:
                             elif itag == "wedge":
                                 wtype = (item.get("type") or "").lower()
                                 num = item.get("number") or "1"
-                                if wtype in ("crescendo", "diminuendo"):
-                                    direction = "cresc" if wtype == "crescendo" else "dim"
-                                    open_wedges[num] = (q_dir, direction, st)
-                                    ann.add_label(q_dir, "cresc." if direction == "cresc" else "dim.")
-                                elif wtype == "stop" and num in open_wedges:
-                                    qs, direction, wst = open_wedges.pop(num)
-                                    ann.hairpins.append(
-                                        HairpinSpan(q_start=qs, q_end=max(qs + 0.25, q_dir), direction=direction, staff=wst)
-                                    )
+                                # Paired by time below: with an <offset>, a stop can be written before its start
+                                if wtype in ("crescendo", "diminuendo", "stop"):
+                                    wedge_events.append((q_dir, wtype != "stop", num, wtype, st))
                             elif itag == "pedal":
                                 ptype = (item.get("type") or "").lower()
                                 if ptype in ("start", "sostenuto"):
@@ -892,8 +887,21 @@ def _extract_from_musicxml(path: Path, ann: ScoreAnnotations) -> None:
                 )
             q_cursor += meas_len_q
 
-        for _, (qs, direction, wst) in open_wedges.items():
-            ann.hairpins.append(HairpinSpan(q_start=qs, q_end=min(q_cursor, qs + 4.0), direction=direction, staff=wst))
+        spans: list[tuple[float, float, str, int | None]] = []
+        for q_dir, _, num, wtype, st in sorted(wedge_events, key=lambda e: e[:2]):
+            if wtype != "stop":
+                direction = "cresc" if wtype == "crescendo" else "dim"
+                open_wedges[num] = (q_dir, direction, st)
+                ann.add_label(q_dir, "cresc." if direction == "cresc" else "dim.")
+            elif num in open_wedges:
+                qs, direction, wst = open_wedges.pop(num)
+                spans.append((qs, max(qs + 0.25, q_dir), direction, wst))
+        spans += [(qs, min(q_cursor, qs + 4.0), direction, wst) for qs, direction, wst in open_wedges.values()]
+        for qs, qe, direction, wst in spans:
+            # A hairpin between the staves of a piano is for both hands
+            both = [staff_offset + 1, staff_offset + 2] if max_staves == 2 and wst is not None else [wst]
+            for staff in both:
+                ann.hairpins.append(HairpinSpan(q_start=qs, q_end=qe, direction=direction, staff=staff))
 
         staff_offset += max_staves
 
@@ -1359,9 +1367,22 @@ def _dedup_annotations(ann: ScoreAnnotations) -> None:
     ann.hairpins.sort(key=lambda h: (h.q_start, -(h.q_end or -1.0)))
     dedup_hp: list[HairpinSpan] = []
     for h in ann.hairpins:
-        if dedup_hp and abs(dedup_hp[-1].q_start - h.q_start) < 0.12 and dedup_hp[-1].direction == h.direction:
-            if dedup_hp[-1].q_end is None and h.q_end is not None:
-                dedup_hp[-1].q_end = h.q_end
+        # The same one found twice, not those of other voices which start together
+        same = next(
+            (
+                k
+                for k in reversed(dedup_hp)
+                if h.q_start - k.q_start < 0.12
+                and k.direction == h.direction
+                and (k.staff == h.staff or k.staff is None or h.staff is None)
+            ),
+            None,
+        )
+        if same is not None:
+            if same.q_end is None and h.q_end is not None:
+                same.q_end = h.q_end
+            if same.staff is None and h.staff is not None:  # partitura doesn't always say whose it is
+                same.staff, same.q_end = h.staff, h.q_end or same.q_end
             continue
         dedup_hp.append(h)
     ann.hairpins = dedup_hp
@@ -1743,6 +1764,10 @@ def _resolve_hairpins(ann: ScoreAnnotations, total_q: float) -> list[tuple[float
                 v = float(d.velocity)
         return v
 
+    def swell(v0: float, direction: str) -> float:
+        """Without a printed target. A decrescendo stays audible, unless the music already is softer."""
+        return min(112.0, v0 + 18.0) if direction == "cresc" else max(min(42.0, v0), v0 - 18.0)
+
     for hp in ann.hairpins:
         q0 = max(0.0, hp.q_start)
         next_dyn = next(
@@ -1767,6 +1792,13 @@ def _resolve_hairpins(ann: ScoreAnnotations, total_q: float) -> list[tuple[float
             continue
 
         v0 = base_vel_before(q0, hp.staff)
+        # Hairpins which follow each other without a dynamic in between go on from where the last one ended
+        last = next((r for r in reversed(resolved) if r[4] == hp.staff and r[1] <= q0 + 0.3), None)
+        if last is not None and not any(
+            last[0] + 0.12 < d.qstamp <= q0 + 0.05 and (d.staff is None or hp.staff is None or d.staff == hp.staff)
+            for d in level_marks
+        ):
+            v0 = max(40.0, min(104.0, last[3]))
         # Check if an explicit dynamic lands near q1
         end_dyn = next(
             (
@@ -1783,9 +1815,9 @@ def _resolve_hairpins(ann: ScoreAnnotations, total_q: float) -> list[tuple[float
             elif hp.direction == "dim" and target < v0:
                 v1 = target
             else:
-                v1 = min(118.0, v0 + 18.0) if hp.direction == "cresc" else max(22.0, v0 - 18.0)
+                v1 = swell(v0, hp.direction)
         else:
-            v1 = min(118.0, v0 + 18.0) if hp.direction == "cresc" else max(22.0, v0 - 18.0)
+            v1 = swell(v0, hp.direction)
         resolved.append((q0, q1, v0, v1, hp.staff))
     return resolved
 

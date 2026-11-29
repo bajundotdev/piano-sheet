@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import config, lyrics
+from . import config, hairpins, lyrics
 from .config import OLLAMA_MODEL, OLLAMA_URL
 
 log = logging.getLogger(__name__)
@@ -190,8 +190,8 @@ _MERGEABLE_PREFIXES: frozenset[str] = frozenset(
     }
 )
 
-# Dynamics, hairpins and tempo words on scores of several pages. Off: on three real scores most of the hairpins found
-# were ties and beams, which spoils expressive playback. The heading, the opening tempo and the lyrics are always read.
+# Dynamics and tempo words on scores of several pages, not checked enough yet. The heading, the opening tempo, the
+# lyrics and the hairpins are always read.
 PDF_MARKINGS = os.environ.get("PDF_MARKINGS", "0") == "1"
 
 _ocr_engine: Any = None
@@ -2286,6 +2286,18 @@ def _add_lyrics(scan_path: Path, root: ET.Element, pages: list[Any]) -> dict[str
     return sung
 
 
+def _add_hairpins(scan_path: Path, root: ET.Element, pages: list[Any]) -> int:
+    """Crescendo and decrescendo signs: extra like the lyrics."""
+    try:
+        placed = hairpins.add_hairpins(root, pages)
+    except Exception:
+        log.exception("The hairpins of %s couldn't be read", scan_path.name)
+        return 0
+    if placed:
+        log.info("Hairpins of %s: %d placed", scan_path.name, placed)
+    return placed
+
+
 def _crop_offsets(scan_path: Path) -> list[tuple[float, float]]:
     """Where homr's crop of each PDF page starts."""
     if scan_path.suffix.lower() != ".pdf":
@@ -2338,10 +2350,11 @@ def enrich_scan_musicxml(
         heading = read_heading(pages[0], evidence, ollama_url=resolved_url or "", ollama_model=resolved_model or "")
         _set_heading(root, heading)
     sung = _add_lyrics(scan_path, root, pages)
+    pins = _add_hairpins(scan_path, root, pages)
     if not anchors or (len(pages) > 1 and not PDF_MARKINGS):
         opening = _opening_tempo(pages[0], boxes) if pages else []
         injected = inject_annotations_into_musicxml(root, [], opening)
-        if injected or heading or sung["placed"]:
+        if injected or heading or sung["placed"] or pins:
             _write_xml_atomic(tree, xml_path)
         labels = list(dict.fromkeys(i["label"] for i in injected))
         return {
@@ -2353,6 +2366,7 @@ def enrich_scan_musicxml(
             "items": injected,
             "heading": heading,
             "lyrics": sung,
+            "hairpins": pins,
         }
     anchors_by_page: dict[int, list[NoteAnchor]] = {}
     for a in anchors:
@@ -2371,8 +2385,10 @@ def enrich_scan_musicxml(
             )
         )
 
+    if pins:  # found with the staves known: the older detector takes ties and beams for more of them
+        all_detections = [d for d in all_detections if d.category != "hairpin"]
     injected = inject_annotations_into_musicxml(root, anchors, all_detections)
-    if injected or heading or sung["placed"]:
+    if injected or heading or sung["placed"] or pins:
         _write_xml_atomic(tree, xml_path)
 
     dedup_labels: list[str] = []
@@ -2392,4 +2408,5 @@ def enrich_scan_musicxml(
         "items": injected,
         "heading": heading,
         "lyrics": sung,
+        "hairpins": pins,
     }
