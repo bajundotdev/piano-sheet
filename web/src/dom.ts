@@ -81,6 +81,8 @@ export const el = {
   dock: byId<HTMLElement>("dock"),
   play: byId<HTMLButtonElement>("play"),
   restart: byId<HTMLButtonElement>("restart"),
+  editBtn: byId<HTMLButtonElement>("edit-btn"),
+  editBar: byId<HTMLDivElement>("edit-bar"),
   loopBtn: byId<HTMLButtonElement>("loop-btn"),
   loopMenu: byId<HTMLDivElement>("menu-loop"),
   loopOn: byId<HTMLInputElement>("loop-on"),

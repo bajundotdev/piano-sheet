@@ -5,6 +5,7 @@ import { playNotes } from "./audition";
 import { el, h, setStatus, statusIs } from "./dom";
 import { activeKeyList, markRange, paintKeys } from "./keyboard";
 import { showChecks } from "./check";
+import { editScoreChanged } from "./edit";
 import { refreshLoop } from "./loop";
 import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "./music";
 import { pause, pianoSourceText, seekTo, setAudio, showMeasure, showNowPlaying, showTempo, tick, usePiano } from "./player";
@@ -27,6 +28,7 @@ const debounce = <A extends unknown[]>(fn: (...a: A) => void, ms: number) => {
 export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {}): Promise<void> {
   pause();
   state.id = meta.id;
+  state.audioStale = false;
   state.meta = meta;
   state.info = null;
   showChecks(seekTo);
@@ -52,6 +54,7 @@ export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {})
     if (el.tabAbc.getAttribute("aria-selected") === "true") document.getElementById("tab-parts")?.click();
   }
   el.exportBtn.disabled = false;
+  editScoreChanged();
   await render({ newScore: true });
   void loadInfo();
 }
@@ -194,7 +197,8 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
         width: Math.round((width * 100) / state.zoom),
         scale: state.zoom,
         clefs,
-        expressive: state.expressive,
+        // While correcting, the plain timing is enough and much quicker
+        expressive: state.expressive && !state.audioStale,
       },
       ctrl.signal,
     );

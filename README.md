@@ -5,6 +5,7 @@ Open MusicXML, MXL, ABC, MEI or Humdrum (or a PNG/JPG/PDF scan read with `homr` 
 ## What you can do
 
 - **Open** a file, a scan, or a sample: piano pieces plus four SATB choir + piano arrangements with lyrics and C clefs.
+- **Correct a misread note on the sheet:** the pencil (or `E`) turns on editing. Click a note, then drag it or use the arrow keys, `1`–`6` for its length, `.` for a dot, `#` `b` `n`, `R` for a rest, `T` for a tie, Enter to add a note, Delete to remove it, or a piano key for its pitch. It shows whether the bar adds up, and every step can be undone.
 - **Play expressively or straight:** toggle **Expressive rendition** in the Audio panel to shape 16-layer Salamander velocities, melody voicing, `<wedge>` hairpins, `rit.`/`accel.`/`<fermata>` tempo curves, ornaments, and harmonic `CC64` sustain pedaling from score markings — with beat-locked `timemap` sync and detected annotation pills (`Allegro`, `dolce`, `cresc.`, `rit.`, `Ped.`).
 - **Offload heavy AI to an NVIDIA GPU worker (`rog/`):** the Mac container defaults to lean `WITH_OMR=0` and streams scan OMR + `RapidOCR` + `Ollama` `Qwen2.5-VL` grounding and neural phrasing to `ROG_AI_URL` (`http://rog-ai:8090`), falling back instantaneously (`<20 ms`) to local `CPJKU/partitura` rules when the GPU host is offline.
 - **Mix parts:** mute or solo any staff, or pick Everything / Voices only / Piano only. The piano re-renders without the muted staves, and they dim on the score.
@@ -82,6 +83,10 @@ Set `WITH_OMR=1` only if you want standalone CPU OMR baked directly into the Mac
 | `GET /api/scores/{id}/audio.wav?transpose=&mute=5,6&expressive=true` | FluidSynth mix, cached per transpose + mute + expressive mode |
 | `GET /api/scores/{id}/score.mid?transpose=&mute=&expressive=true` | Expressive or straight MIDI |
 | `GET /api/scores/{id}/info` | Title, composer, key, time, BPM, range, detected `annotations`, and for scans `checkBars`: bars that don't add up |
+| `POST /api/scores/{id}/edit` | Get a MusicXML score or a scan ready for corrections: every note gets an id, and the reading is kept |
+| `POST /api/scores/{id}/edit/note` `{note, op, value}` | Correct a note: `step`, `midi`, `alter`, `type`, `dot`, `rest`, `delete`, `insert` or `tie` |
+| `POST /api/scores/{id}/edit/bar/{index}/reset` | A bar back to how it was read |
+| `POST /api/scores/{id}/edit/undo`, `…/redo` | Step back or forward through the corrections |
 | `GET /api/ai/status` | Live health, GPU name, loaded models, and latency of `ROG_AI_URL` |
 | `GET /api/note/{21..108}.wav` | one Salamander note, cached |
 
@@ -109,7 +114,7 @@ Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `
 
 ## Tests
 
-The full 285-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
+The full 318-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
 
 ```bash
 docker compose --profile test run --rm --build test

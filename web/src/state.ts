@@ -37,6 +37,8 @@ export const state = {
   recordingUrl: null as string | null,
   audioReady: false,
   soundfont: false,
+  /** Corrections were made which the audio doesn't have yet. */
+  audioStale: false,
   pending: null as { resumeAt: number; wasPlaying: boolean } | null,
   renderSeq: 0,
   pageCount: 1,

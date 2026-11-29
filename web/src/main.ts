@@ -4,9 +4,11 @@ import { api, postJson } from "./api";
 import { audioCtx } from "./audition";
 import { el, h, setStatus, statusIs } from "./dom";
 import { buildKeyboard, drawFalling, invalidatePalette, setFalling, setKeyLabels } from "./keyboard";
+import { editPitch, initEdit } from "./edit";
 import { initKeySize } from "./keysize";
 import { NEW_ABC } from "./music";
-import { initPlayer, pause, seekBy, setAudio, showMeasure, togglePlay } from "./player";
+import { showChecks } from "./check";
+import { initPlayer, pause, seekBy, seekTo, setAudio, showMeasure, togglePlay } from "./player";
 import {
   debounce, hear, initParts, loadInfo, loadScore, render, setExpressive, setTranspose, setZoom,
 } from "./score";
@@ -153,7 +155,10 @@ function initTheme(): void {
 // ---------- keyboard dock options ----------
 
 function initDock(): void {
-  buildKeyboard((p) => hear([{ pitch: p }], 0.8));
+  buildKeyboard((p) => {
+    hear([{ pitch: p }], 0.8);
+    editPitch(p);
+  });
   const labels = (store.get("keyLabels") as "white" | "all" | "off" | null) ?? "white";
   const falling = store.get("falling") !== "0";
   setKeyLabels(labels);
@@ -422,6 +427,21 @@ initPlayer();
 initParts();
 initFiles();
 initArrange();
+initEdit({
+  redraw: () => render({ reloadAudio: false, keepPosition: true }),
+  withAudio: async (play) => {
+    state.audioStale = false;
+    await render({ reloadAudio: true, keepPosition: true });
+    if (play && state.pending) state.pending.wasPlaying = true;
+    void loadInfo();
+  },
+  hear: (pitch, staff) => hear([{ pitch, staff }], 0.7),
+  seek: seekTo,
+  checks: () => showChecks(seekTo),
+  plainPitch: () => {
+    if (state.transpose) setTranspose(0);
+  },
+});
 initShortcuts();
 el.play.addEventListener("click", () => audioCtx(), { capture: true });
 await Promise.all([loadHealth(), loadSamples().catch(() => undefined), initSaved((meta) => loadScore(meta))]);

@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import abc, analysis, barcheck, engrave, omr, synth
+from . import abc, analysis, barcheck, edit, engrave, omr, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
@@ -503,6 +503,129 @@ def delete_score(score_id: str) -> None:
             shutil.rmtree(d, ignore_errors=True)
         for k in jobs:
             del _scans[k]
+
+
+# ---------- corrections ----------
+
+UNDO_STEPS = 100
+
+
+class Correction(BaseModel):
+    note: str = Field(min_length=1, max_length=80)
+    op: str = Field(min_length=1, max_length=20)
+    value: int | str | None = None
+
+
+def _editable(d: Path) -> Path:
+    src = _source(d)
+    if src.suffix.lower() not in (".musicxml", ".xml"):
+        raise HTTPException(409, "Only MusicXML scores can be corrected on the sheet. ABC is edited in its own tab.")
+    return src
+
+
+def _edit_state(d: Path, src: Path, **more: Any) -> dict[str, Any]:
+    history = d / "edits"
+    return {
+        "undo": len(list(history.glob("undo-*.musicxml"))),
+        "redo": len(list(history.glob("redo-*.musicxml"))),
+        "checkBars": _wrong_bars(src),
+        **more,
+    }
+
+
+def _push(history: Path, stack: str, data: bytes) -> None:
+    steps = sorted(history.glob(f"{stack}-*.musicxml"))
+    number = int(steps[-1].stem.split("-")[1]) + 1 if steps else 1
+    _write_bytes_atomic(history / f"{stack}-{number:06d}.musicxml", data)
+    for old in steps[: max(0, len(steps) + 1 - UNDO_STEPS)]:
+        old.unlink(missing_ok=True)
+
+
+def _save_edit(d: Path, src: Path, before: bytes, data: bytes) -> None:
+    history = d / "edits"
+    _push(history, "undo", before)
+    for step in history.glob("redo-*.musicxml"):
+        step.unlink(missing_ok=True)
+    _write_bytes_atomic(src, data)
+    _clear_cache(d)
+
+
+@app.post("/api/scores/{score_id}/edit")
+def open_for_edit(score_id: str) -> dict[str, Any]:
+    """Get a score ready for corrections: every note gets an id, and the reading as it is now is kept."""
+    with _lock(score_id):
+        d = _score_dir(score_id)
+        src = _editable(d)
+        try:
+            root = ET.fromstring(src.read_bytes(), edit.parse())  # noqa: S314 - the user's own score
+        except ET.ParseError as exc:
+            raise HTTPException(422, f"This score can't be read: {exc}") from exc
+        history = d / "edits"
+        history.mkdir(exist_ok=True)
+        changed = edit.add_ids(root)
+        data = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        if changed:
+            _write_bytes_atomic(src, data)
+            _clear_cache(d)
+        if not (history / "original.musicxml").exists():
+            _write_bytes_atomic(history / "original.musicxml", data)
+        return _edit_state(d, src, changed=changed)
+
+
+@app.post("/api/scores/{score_id}/edit/note")
+def correct_note(score_id: str, body: Correction) -> dict[str, Any]:
+    with _lock(score_id):
+        d = _score_dir(score_id)
+        src = _editable(d)
+        before = src.read_bytes()
+        root = ET.fromstring(before, edit.parse())  # noqa: S314
+        try:
+            selected = edit.apply(root, body.note, body.op, body.value)
+        except (edit.EditError, ValueError, TypeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        _save_edit(d, src, before, ET.tostring(root, encoding="utf-8", xml_declaration=True))
+        _log_edit(d, {"op": body.op, "note": body.note, "value": body.value})
+        return _edit_state(d, src, selected=selected)
+
+
+def _log_edit(d: Path, entry: dict[str, Any]) -> None:
+    """What was corrected, for learning from it later."""
+    with (d / "edits" / "log.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": datetime.now(UTC).isoformat(timespec="seconds"), **entry}) + "\n")
+
+
+@app.post("/api/scores/{score_id}/edit/bar/{index}/reset")
+def reset_bar(score_id: str, index: Annotated[int, Path_(ge=0, le=100_000)]) -> dict[str, Any]:
+    """A bar back to how it was read."""
+    with _lock(score_id):
+        d = _score_dir(score_id)
+        src = _editable(d)
+        original = d / "edits" / "original.musicxml"
+        if not original.exists():
+            raise HTTPException(409, "Nothing was corrected here yet.")
+        before = src.read_bytes()
+        root = ET.fromstring(before, edit.parse())  # noqa: S314
+        edit.reset_bar(root, ET.fromstring(original.read_bytes(), edit.parse()), index)  # noqa: S314
+        _save_edit(d, src, before, ET.tostring(root, encoding="utf-8", xml_declaration=True))
+        _log_edit(d, {"op": "reset", "bar": index})
+        return _edit_state(d, src)
+
+
+@app.post("/api/scores/{score_id}/edit/{direction}")
+def undo_or_redo(score_id: str, direction: Literal["undo", "redo"]) -> dict[str, Any]:
+    with _lock(score_id):
+        d = _score_dir(score_id)
+        src = _editable(d)
+        history = d / "edits"
+        steps = sorted(history.glob(f"{direction}-*.musicxml"))
+        if not steps:
+            raise HTTPException(409, f"Nothing to {direction}.")
+        _push(history, "redo" if direction == "undo" else "undo", src.read_bytes())
+        _write_bytes_atomic(src, steps[-1].read_bytes())
+        steps[-1].unlink(missing_ok=True)
+        _clear_cache(d)
+        _log_edit(d, {"op": direction})
+        return _edit_state(d, src)
 
 
 @app.get("/api/scores/{score_id}")
