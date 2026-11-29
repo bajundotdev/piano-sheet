@@ -476,3 +476,120 @@ def test_homr_other_dynamics_same_pitch_slur_guard_ornaments_and_transpose_sync(
         assert (st_tm, p_tm) == (st_mid, p_mid)
         assert abs(on_tm - on_mid) <= 1.0
 
+
+
+def _score(tmp_path: Path, *measures: str, time: tuple[int, int] = (6, 8)) -> Path:
+    """One voice, with divisions 8: a dotted quarter lasts 12."""
+    body = "".join(
+        f'<measure number="{i}">'
+        + (
+            f"<attributes><divisions>8</divisions><time><beats>{time[0]}</beats><beat-type>{time[1]}</beat-type></time>"
+            "<clef><sign>G</sign><line>2</line></clef></attributes>"
+            if i == 1
+            else ""
+        )
+        + m
+        + "</measure>"
+        for i, m in enumerate(measures, start=1)
+    )
+    out = tmp_path / "score.musicxml"
+    out.write_text(
+        '<?xml version="1.0"?><score-partwise version="4.0"><part-list><score-part id="P1"><part-name>V</part-name>'
+        f'</score-part></part-list><part id="P1">{body}</part></score-partwise>'
+    )
+    return out
+
+
+def _n(step: str, duration: int, notations: str = "", *, ties: tuple[str, ...] = (), extra: str = "", voice: int = 1) -> str:
+    tie = "".join(f'<tie type="{t}"/>' for t in ties)
+    tied = "".join(f'<tied type="{t}"/>' for t in ties)
+    kind = {4: "<type>eighth</type>", 6: "<type>eighth</type>", 12: "<type>quarter</type><dot/>", 24: "<type>half</type><dot/>"}
+    return (
+        f"<note><pitch><step>{step}</step><octave>5</octave></pitch><duration>{duration}</duration>{tie}"
+        f"<voice>{voice}</voice>{kind[duration]}{extra}<notations>{tied}{notations}</notations></note>"
+    )
+
+
+DUPLET = "<time-modification><actual-notes>2</actual-notes><normal-notes>3</normal-notes></time-modification>"
+
+
+@pytest.mark.parametrize("is_expressive", [False, True])
+def test_a_tied_note_is_struck_once_and_held(tmp_path: Path, is_expressive: bool):
+    xml = _score(
+        tmp_path,
+        _n("C", 12, ties=("start",)) + _n("C", 12, ties=("stop", "start")),
+        _n("C", 12, ties=("stop",)) + _n("D", 12),
+    )
+    evs = _midi_note_events_ms(engrave.midi_bytes(xml, expressive=is_expressive))
+    assert [e[1] for e in evs] == [72, 74]
+    held, after = evs
+    assert 0.9 < (held[3] - held[2]) / (after[2] - held[2]) <= 1.0, "it sounds until the next note"
+
+
+def test_the_sheet_shows_every_note_of_a_tie(tmp_path: Path):
+    xml = _score(tmp_path, _n("C", 12, ties=("start",)) + _n("C", 12, ties=("stop",)), _n("D", 24))
+    r = engrave.engrave(xml, expressive=True)
+    on = [nid for e in r["timemap"] for nid in e.get("on", [])]
+    assert len(on) == 3
+    first_off = next(e["tstamp"] for e in r["timemap"] if on[0] in e.get("off", []))
+    second_on = next(e["tstamp"] for e in r["timemap"] if on[1] in e.get("on", []))
+    assert first_off == second_on, "the key stays lit across the tie"
+
+
+def test_an_untied_repeat_is_struck_again(tmp_path: Path):
+    xml = _score(tmp_path, _n("C", 12) + _n("C", 12))
+    assert len(_midi_note_events_ms(engrave.midi_bytes(xml, expressive=True))) == 2
+
+
+def test_a_held_chord_note_is_not_struck_with_the_moving_one(tmp_path: Path):
+    chord = _n("E", 12).replace("<note>", "<note><chord/>")
+    moved = _n("F", 12).replace("<note>", "<note><chord/>")
+    xml = _score(tmp_path, _n("C", 12, ties=("start",)) + chord + _n("C", 12, ties=("stop",)) + moved)
+    evs = _midi_note_events_ms(engrave.midi_bytes(xml, expressive=True))
+    assert sorted(e[1] for e in evs) == [72, 76, 77]
+    held = next(e for e in evs if e[1] == 72)
+    moving = next(e for e in evs if e[1] == 77)
+    assert held[3] > moving[2] + 100
+
+
+@pytest.mark.parametrize("gate", [None, 0.6])
+def test_slurred_notes_run_into_each_other_and_others_do_not(tmp_path: Path, monkeypatch, gate):
+    if gate is not None:  # what the ROG suggests never detaches a printed slur
+        notes = [{"pitch": p, "qstamp": q, "gate": gate} for p, q in ((72, 0.0), (74, 1.5), (76, 3.0), (77, 4.5))]
+        monkeypatch.setattr(expressive, "_fetch_rog_expressive_plan", lambda *a, **k: {"notes": notes})
+    xml = _score(
+        tmp_path,
+        _n("C", 12, '<slur type="start" number="1"/>') + _n("D", 12, '<slur type="stop" number="1"/>'),
+        _n("E", 12) + _n("F", 12),
+    )
+    c, d, e, f = _midi_note_events_ms(engrave.midi_bytes(xml, expressive=True))
+    assert c[3] > d[2], "slurred: no gap"
+    assert d[3] < e[2], "the slur ends with a breath"
+    assert e[3] < f[2], "not slurred: a gap"
+
+
+def test_a_slur_is_heard_over_a_held_voice(tmp_path: Path):
+    xml = _score(
+        tmp_path,
+        _n("C", 12, '<slur type="start" number="1"/>')
+        + _n("D", 12, '<slur type="stop" number="1"/>')
+        + "<backup><duration>24</duration></backup>"
+        + _n("G", 24, voice=2).replace("<octave>5", "<octave>4"),
+    )
+    evs = _midi_note_events_ms(engrave.midi_bytes(xml, expressive=True))
+    c, d = (next(e for e in evs if e[1] == p) for p in (72, 74))
+    assert c[3] > d[2]
+
+
+@pytest.mark.parametrize("is_expressive", [False, True])
+def test_a_duplet_fills_its_beat_evenly(tmp_path: Path, is_expressive: bool):
+    xml = _score(
+        tmp_path,
+        _n("C", 12) + _n("D", 6, '<tuplet type="start"/>', extra=DUPLET) + _n("E", 6, '<tuplet type="stop"/>', extra=DUPLET),
+        _n("F", 12) + _n("G", 12),
+    )
+    on = [e[2] for e in _midi_note_events_ms(engrave.midi_bytes(xml, expressive=is_expressive))]
+    beat = on[1] - on[0]
+    assert on[2] - on[1] == pytest.approx(beat / 2, rel=0.06)
+    assert on[3] - on[1] == pytest.approx(beat, rel=0.06)
+    assert ">2<" in "".join(engrave.engrave(xml)["pages"]) or "tuplet" in "".join(engrave.engrave(xml)["pages"])

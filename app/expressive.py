@@ -212,6 +212,7 @@ class ScoreAnnotations:
     slur_spans: list[tuple[int | None, float, float]] = field(default_factory=list)
     arpeg_qstamps: list[tuple[int | None, float]] = field(default_factory=list)
     note_artics_by_pos: list[tuple[int | None, float, set[str]]] = field(default_factory=list)
+    ties: dict[str, str] = field(default_factory=dict)  # note id -> id of the note it is held into
     labels_chronological: list[tuple[float, int, str]] = field(default_factory=list)
     label_seq: int = 0
 
@@ -1207,6 +1208,12 @@ def _extract_from_mei(
                     ensure_meta(tid).arpeggiate = True
                 ann.add_label(q_ctrl, "arpeggio")
 
+            elif ctag == "tie":
+                s_ids = resolve_ids(ctrl.get("startid"))
+                e_ids = resolve_ids(ctrl.get("endid"))
+                if len(s_ids) == 1 and len(e_ids) == 1:
+                    ann.ties[s_ids[0]] = e_ids[0]
+
             elif ctag == "slur":
                 s_ids = resolve_ids(ctrl.get("startid"))
                 e_ids = resolve_ids(ctrl.get("endid"))
@@ -2142,29 +2149,20 @@ def build_performance_plan(
     # Build canonical TempoMap
     tempo_map = build_tempo_map(ann, total_q=max_q, default_bpm=default_bpm, rog_plan=rog_plan)
 
-    # Precompute next note on same staff (for slur legato check & same-pitch re-articulation guard)
+    # Notes which another pitch follows directly on the same staff (slurred, they run into it). Looked up by where
+    # each note ends, so a held voice on the staff doesn't hide the slur of a moving one.
     notes_by_staff: dict[int, list[NoteEvent]] = {}
     for n in raw_notes:
         notes_by_staff.setdefault(n.staff, []).append(n)
 
     next_diff_pitch_contiguous: set[str] = set()
     for st_notes in notes_by_staff.values():
-        # Group into chord/onset slices on this staff
-        slices: list[tuple[float, float, list[NoteEvent]]] = []
+        onsets = [n.q_base for n in st_notes]  # sorted, as raw_notes is
         for n in st_notes:
-            if slices and abs(slices[-1][0] - n.q_base) <= 0.05:
-                s_on, s_off, s_list = slices[-1]
-                slices[-1] = (s_on, max(s_off, n.q_off), s_list + [n])
-            else:
-                slices.append((n.q_base, n.q_off, [n]))
-        for i in range(len(slices) - 1):
-            _, s_off, cur_slice = slices[i]
-            next_on, _, next_slice = slices[i + 1]
-            if abs(next_on - s_off) <= 0.08:
-                next_pitches = {x.pitch for x in next_slice}
-                for n in cur_slice:
-                    if n.pitch not in next_pitches:
-                        next_diff_pitch_contiguous.add(n.note_id)
+            lo, hi = bisect.bisect_left(onsets, n.q_off - 0.08), bisect.bisect_right(onsets, n.q_off + 0.08)
+            following = {x.pitch for x in st_notes[lo:hi] if x.q_base > n.q_base}
+            if following and n.pitch not in following:
+                next_diff_pitch_contiguous.add(n.note_id)
 
     # Group simultaneous onset clusters across ALL staves for melody-top & bass voicing
     clusters: list[list[NoteEvent]] = []
@@ -2269,12 +2267,14 @@ def build_performance_plan(
         vel += _metric_and_phrase_offset(q, ann.measures)
 
         # Articulation gate ratio
+        legato = False
         if "staccatissimo" in meta.articulations:
             gate = 0.28
         elif "staccato" in meta.articulations:
             gate = 0.46
         elif meta.slur_continue and n.note_id in next_diff_pitch_contiguous:
             gate = 1.02
+            legato = True
         elif "tenuto" in meta.articulations:
             gate = 1.00
         elif char == "leggiero":
@@ -2304,7 +2304,7 @@ def build_performance_plan(
                 if "velocity" in nn_item and nn_item["velocity"] is not None:
                     vel = 0.60 * vel + 0.40 * float(nn_item["velocity"])
                 ng = nn_item.get("gate", nn_item.get("duration_ratio"))
-                if ng is not None:
+                if ng is not None and not legato:  # a slur is printed, so nothing may detach its notes
                     gate = max(0.20, min(1.05, 0.60 * gate + 0.40 * float(ng)))
 
         n.velocity = max(12, min(124, int(round(vel))))
@@ -2327,6 +2327,17 @@ def build_performance_plan(
         n.on_tick = tempo_map.ms_to_tick(target_on_ms)
         n.off_tick = max(n.on_tick + 2, tempo_map.ms_to_tick(target_off_ms))
 
+    # A tied note is held into the next one: one key press, lasting to the end of the last note
+    by_id = {n.note_id: n for n in raw_notes}
+    held_into = {
+        a: b
+        for a, b in ann.ties.items()
+        if a in by_id and b in by_id and by_id[a].pitch == by_id[b].pitch and abs(by_id[a].q_off - by_id[b].q_on) <= 0.08
+    }
+    continuations = set(held_into.values())
+    for a, b in held_into.items():
+        by_id[a].off_tick = max(by_id[a].on_tick + 1, by_id[b].on_tick)
+
     # Same-staff same-pitch re-articulation guard: never overlap identical pitch on same channel
     for st_notes in notes_by_staff.values():
         by_pitch: dict[int, list[NoteEvent]] = {}
@@ -2339,7 +2350,7 @@ def build_performance_plan(
                 if nxt_n.on_tick <= cur_n.on_tick:
                     nxt_n.on_tick = cur_n.on_tick + 2
                     nxt_n.off_tick = max(nxt_n.on_tick + 2, nxt_n.off_tick)
-                if cur_n.off_tick >= nxt_n.on_tick:
+                if cur_n.off_tick >= nxt_n.on_tick and held_into.get(cur_n.note_id) != nxt_n.note_id:
                     cur_n.off_tick = max(cur_n.on_tick + 1, nxt_n.on_tick - 1)
 
     for n in raw_notes:
@@ -2347,11 +2358,18 @@ def build_performance_plan(
         n.off_ms = round(tempo_map.tick_to_ms(n.off_tick), 2)
 
     pedals_by_staff = _build_pedal_events(raw_notes, ann, tempo_map, staves, max_q, rog_plan=rog_plan)
+    # The sheet highlights every printed note in turn; the piano plays a tied group as one
     warped_tm, duration_ms = _build_warped_timemap(base_timemap, raw_notes, tempo_map)
+    for n in raw_notes:
+        if n.note_id in held_into and n.note_id not in continuations:
+            last = n.note_id
+            while last in held_into:
+                last = held_into[last]
+            n.off_tick, n.off_ms, n.q_off = by_id[last].off_tick, by_id[last].off_ms, by_id[last].q_off
 
     return PerformancePlan(
         tempo_map=tempo_map,
-        notes=raw_notes,
+        notes=[n for n in raw_notes if n.note_id not in continuations],
         pedals_by_staff=pedals_by_staff,
         timemap=warped_tm,
         duration_ms=duration_ms,
