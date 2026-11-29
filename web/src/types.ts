@@ -59,6 +59,8 @@ export interface ScoreInfo {
   range?: { low: string; high: string; lowMidi: number; highMidi: number };
   bpm?: number | null;
   annotations?: string[];
+  /** Bars of a scan that don't add up to their meter. */
+  checkBars?: { index: number; bar: string; parts: { part: number; got: string; want: string }[] }[];
   error?: string;
 }
 

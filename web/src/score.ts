@@ -4,6 +4,7 @@ import { api } from "./api";
 import { playNotes } from "./audition";
 import { el, h, setStatus, statusIs } from "./dom";
 import { activeKeyList, markRange, paintKeys } from "./keyboard";
+import { showChecks } from "./check";
 import { refreshLoop } from "./loop";
 import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "./music";
 import { pause, pianoSourceText, seekTo, setAudio, showMeasure, showNowPlaying, showTempo, tick, usePiano } from "./player";
@@ -28,6 +29,7 @@ export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {})
   state.id = meta.id;
   state.meta = meta;
   state.info = null;
+  showChecks(seekTo);
   renderAnnotations();
   state.muted = new Set();
   state.solo = null;
@@ -79,6 +81,7 @@ export function renderAnnotations(): void {
 function applyInfo(): void {
   const info = state.info;
   if (!info || !state.meta) return;
+  showChecks(seekTo);
   if (info.title && state.meta.origin === "omr" && !state.meta.renamed) {
     el.title.textContent = info.title;
     document.title = `${info.title} · Sheet Piano`;
@@ -215,6 +218,7 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
     );
     indexScore(r);
     refreshLoop();
+    showChecks(seekTo);
     if (newScore) buildParts();
     dimMutedStaves();
     if (!statusIs("busy", "SoundFont")) setStatus("");

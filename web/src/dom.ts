@@ -38,6 +38,9 @@ export const el = {
   follow: byId<HTMLInputElement>("follow"),
   band: byId<HTMLInputElement>("band"),
 
+  checkBox: byId<HTMLDivElement>("check-box"),
+  checkLabel: byId<HTMLParagraphElement>("check-label"),
+  checkBars: byId<HTMLUListElement>("check-bars"),
   partsEmpty: byId<HTMLParagraphElement>("parts-empty"),
   partsTools: byId<HTMLDivElement>("parts-tools"),
   parts: byId<HTMLUListElement>("parts"),

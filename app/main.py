@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 import weakref
+import xml.etree.ElementTree as ET
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -21,7 +22,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import abc, analysis, engrave, omr, synth
+from . import abc, analysis, barcheck, engrave, omr, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
@@ -545,11 +546,22 @@ def render(
 def info(score_id: str) -> dict[str, Any]:
     d = _score_dir(score_id)
     try:
-        return analysis.describe(_notation(d))
+        facts = analysis.describe(_notation(d))
+        if _meta(d)["origin"] == "omr":
+            facts["checkBars"] = _wrong_bars(_source(d))
+        return facts
     except HTTPException as exc:
         return {"error": exc.detail}
     except Exception as exc:  # music21 raises many exception types for odd input
         return {"error": f"Couldn't analyse this score: {exc}"}
+
+
+def _wrong_bars(source: Path) -> list[dict[str, Any]]:
+    try:
+        return barcheck.wrong_bars(source)
+    except (ET.ParseError, ValueError, OSError) as exc:
+        log.warning("The bars of %s couldn't be checked: %s", source, exc)
+        return []
 
 
 def _parse_clefs(value: str) -> dict[int, str]:

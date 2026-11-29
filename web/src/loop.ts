@@ -129,7 +129,8 @@ function setEnd(i: number): void {
 
 // ---------- choosing on the sheet ----------
 
-function boxOf(id: string): DOMRect | null {
+/** The staff lines of every staff in a printed bar. */
+export function boxOf(id: string): DOMRect | null {
   const node = state.nodes.get(id);
   if (!node) return null;
   const staves = [...node.querySelectorAll<SVGGElement>(":scope > g.staff")];

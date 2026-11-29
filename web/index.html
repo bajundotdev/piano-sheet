@@ -137,6 +137,11 @@
       <div class="min-h-0 flex-1 overflow-y-auto p-4">
         <!-- Parts -->
         <section role="tabpanel" id="panel-parts" aria-labelledby="tab-parts" data-panel="parts" class="space-y-4">
+          <div id="check-box" class="space-y-2 rounded-xl border border-line p-3" hidden>
+            <p class="text-sm font-bold" id="check-label"></p>
+            <p class="text-xs text-ink-soft">Their notes don't add up to the time signature, so something in them was probably misread. Compare them with the page.</p>
+            <ul id="check-bars" class="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto" aria-labelledby="check-label"></ul>
+          </div>
           <p id="parts-empty" class="text-sm text-ink-soft">Open a score with more than one part to mute, solo or re-clef them.</p>
           <div id="parts-tools" class="space-y-4" hidden>
             <div class="flex flex-wrap gap-2" id="part-presets" role="group" aria-label="Play groups of parts">

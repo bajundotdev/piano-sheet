@@ -621,3 +621,18 @@ def test_a_scan_being_read_can_be_renamed_but_not_deleted(client, monkeypatch):
     assert done["score"]["name"] == "Renamed" and done["name"] == "Renamed.png"
     assert client.delete(f"/api/scores/{score_id}").status_code == 204
     assert all(j["scoreId"] != score_id for j in client.get("/api/scans").json()), "its finished job goes too"
+
+
+def test_a_scan_lists_the_bars_that_do_not_add_up(client, monkeypatch, satb_id):
+    def read(src, progress=None):
+        out = _fake_read(src)
+        xml = out.read_text()
+        at = xml.index("<duration>", xml.index('<measure', xml.index("<measure") + 1))
+        out.write_text(xml[:at] + "<duration>99" + xml[xml.index("</duration>", at) :])
+        return out
+
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", read)
+    score_id = _await_scan(client, _scan_upload(client).json()["id"])["score"]["id"]
+    bars = client.get(f"/api/scores/{score_id}/info").json()["checkBars"]
+    assert [b["index"] for b in bars] == [1] and bars[0]["parts"][0]["part"] == 1
+    assert "checkBars" not in client.get(f"/api/scores/{satb_id}/info").json(), "only scans are checked"

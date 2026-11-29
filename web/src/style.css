@@ -133,6 +133,9 @@
   background: rgb(155 125 235 / .26);
 }
 
+/* ---------- bars to check ---------- */
+.check-band { position: absolute; z-index: 0; pointer-events: none; border-radius: 4px; outline: 2px dashed var(--color-warm); }
+
 /* ---------- loop ---------- */
 .loop-band {
   position: absolute; z-index: 0; pointer-events: none; border-radius: 4px;
