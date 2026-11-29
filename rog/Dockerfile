@@ -37,11 +37,7 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
 ENV LD_LIBRARY_PATH=/opt/venv/lib/python3.12/site-packages/nvidia/cublas/lib:/opt/venv/lib/python3.12/site-packages/nvidia/cuda_runtime/lib:/opt/venv/lib/python3.12/site-packages/nvidia/cudnn/lib:/opt/venv/lib/python3.12/site-packages/nvidia/cufft/lib:/opt/venv/lib/python3.12/site-packages/nvidia/cuda_nvrtc/lib:/opt/venv/lib/python3.12/site-packages/nvidia/nvjitlink/lib
 
 # Bake homr's ONNX models (segmentation + staff-relations + transformer 617 + RapidOCR) into /opt/venv.
-# Upstream liebharc/homr replaced onnx_checkpoints 566 with 617 (commit 0d47667, same vocabulary)
-# after bajundotdev/homr@74f2e11 branched, so patch configs.py before running `homr --init`.
-RUN python -c "import pathlib, homr.transformer.configs as c; p = pathlib.Path(c.__file__); p.write_text(p.read_text().replace('pytorch_model_566-ccd1cb311c368b5711dd238d2464c615397a3f2b', 'pytorch_model_617-b37c78a93962ecd3b4d64c17c1e4e9452e695497'))" \
- && python -m compileall -fq /opt/venv/lib/python3.12/site-packages/homr/transformer \
- && homr --init
+RUN homr --init
 
 COPY app /srv/app
 COPY rog /srv/rog

@@ -51,7 +51,7 @@ Set `WITH_OMR=1` only if you want standalone CPU OMR baked directly into the Mac
 | verovio | 6.4.1 | SVG engraving, MIDI, timemap for highlighting, transposition |
 | partitura | 1.9.0 | expressive MusicXML/MEI/ABC score interpretation, tempo curves, 16-layer velocities, `CC64` sustain |
 | music21 | 10.5.2 | multi-voice ABC → MusicXML, key/range/annotation analysis, MusicXML export |
-| homr + RapidOCR + Qwen2.5-VL | `0.7.1+74f2e11` | GPU OMR (`rog/`, `bajundotdev/homr@74f2e11` for multi-page SATB parts) + `app/annotate.py` inter-staff OCR, OpenCV wedges & Ollama VLM grounding |
+| homr + RapidOCR + Qwen2.5-VL | `0.7.1+a9e7f4a` | GPU OMR (`rog/`, `bajundotdev/homr@a9e7f4a` for multi-page SATB parts) + `app/annotate.py` inter-staff OCR, OpenCV wedges & Ollama VLM grounding |
 | Pillow | 13.0.0 | scan image decoding for OMR |
 | FluidSynth | 2.4.4 | offline MIDI → 44.1 kHz WAV with recital-hall reverb (`-C 0 -R 1`) |
 | mido | 1.3.3 | expressive `set_tempo` & `CC64` sustain, per-staff muting, GM piano normalisation, `CC91` reverb + 2.5-beat release tail |

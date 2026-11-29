@@ -557,13 +557,13 @@ def test_mac_and_rog_compose_dockerfile_and_env_contracts():
     assert "WITH_OMR=0" in env_example
 
     rog_pyproject = (root / "rog" / "pyproject.toml").read_text(encoding="utf-8")
-    assert "homr[cuda] @ git+https://github.com/bajundotdev/homr@74f2e11" in rog_pyproject
+    assert "homr[cuda] @ git+https://github.com/bajundotdev/homr@a9e7f4a" in rog_pyproject
     assert "torch" not in rog_pyproject, "torch pulls in CUDA 12 libraries that break onnxruntime's CUDA 13 ones"
     assert "partitura" in rog_pyproject
 
     rog_dockerfile = (root / "rog" / "Dockerfile").read_text(encoding="utf-8")
     assert "nvidia/cuda:" in rog_dockerfile
-    assert "pytorch_model_617-b37c78a93962ecd3b4d64c17c1e4e9452e695497" in rog_dockerfile
+    assert "pytorch_model_" not in rog_dockerfile, "the homr fork names its own models"
     assert "homr --init" in rog_dockerfile
 
     rog_compose = (root / "rog" / "compose.yaml").read_text(encoding="utf-8")
