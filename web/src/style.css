@@ -133,6 +133,16 @@
   background: rgb(155 125 235 / .26);
 }
 
+/* ---------- loop ---------- */
+.loop-band {
+  position: absolute; z-index: 0; pointer-events: none; border-radius: 4px;
+  background: rgb(29 143 114 / .13); outline: 1.5px solid rgb(29 143 114 / .5);
+}
+.loop-band.off { background: none; outline-style: dashed; }
+.scrub-loop { position: absolute; height: 12px; border-radius: 4px; background: var(--color-ok); opacity: .4; pointer-events: none; }
+#score.choosing { cursor: crosshair; }
+#score.choosing svg { pointer-events: none; }
+
 /* ---------- keyboard ---------- */
 #keyboard { --key-h: 112px; }
 .keys-box { height: var(--key-h); }

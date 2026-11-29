@@ -5,6 +5,7 @@ import { api } from "./api";
 import { el, h, setStatus, statusIs } from "./dom";
 import { activeKeyList, drawFalling, paintKeys } from "./keyboard";
 import { followKeys } from "./keysize";
+import { initLoop, isLooping, loopJump } from "./loop";
 import { noteName } from "./music";
 import { audibleStaff, labelFor, mixParams, mutedList, state } from "./state";
 import { setTarget } from "./tuner";
@@ -84,7 +85,15 @@ export function initPlayer(): void {
     showPlaying(false);
     tick();
   });
+  // Frames stop in a background tab, so the loop is also kept here
+  el.audio.addEventListener("timeupdate", keepInLoop);
+  initLoop((ms) => seekTo(ms));
   el.audio.addEventListener("ended", () => {
+    if (isLooping()) {
+      keepInLoop(true);
+      play();
+      return;
+    }
     stopLoop();
     showPlaying(false);
     tick(true);
@@ -163,6 +172,7 @@ function stopLoop(): void {
 
 export function play(): void {
   if (!state.audioReady) return;
+  keepInLoop(true);
   el.audio.play().catch(() => {
     stopLoop();
     showPlaying(false);
@@ -191,7 +201,15 @@ export function seekTo(ms: number): void {
   tick(true);
 }
 
+/** Back to the start of the looped passage once playback has left it. */
+function keepInLoop(now: unknown = false): void {
+  if ((el.audio.paused && now !== true) || el.audio.seeking || scrubbing) return;
+  const to = loopJump(el.audio.currentTime * 1000);
+  if (to !== null) seekTo(to);
+}
+
 function loop(): void {
+  keepInLoop();
   tick();
   if (!el.audio.paused) rafId = requestAnimationFrame(loop);
   else rafId = 0;

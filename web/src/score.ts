@@ -4,6 +4,7 @@ import { api } from "./api";
 import { playNotes } from "./audition";
 import { el, h, setStatus, statusIs } from "./dom";
 import { activeKeyList, markRange, paintKeys } from "./keyboard";
+import { refreshLoop } from "./loop";
 import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "./music";
 import { pause, pianoSourceText, seekTo, setAudio, showMeasure, showNowPlaying, showTempo, tick, usePiano } from "./player";
 import {
@@ -213,6 +214,7 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
       }),
     );
     indexScore(r);
+    refreshLoop();
     if (newScore) buildParts();
     dimMutedStaves();
     if (!statusIs("busy", "SoundFont")) setStatus("");
@@ -281,6 +283,19 @@ function indexScore(r: Rendered): void {
   el.score.querySelectorAll<SVGGElement>("g.measure").forEach((m, i) => {
     if (m.dataset.id) state.measureNo.set(m.dataset.id, Number(m.dataset.n) || i + 1);
   });
+  // A repeated section is played under ids of its own (…-rend2), but printed once
+  for (const entry of r.timemap) {
+    for (const id of [...(entry.on ?? []), entry.measureOn ?? ""]) {
+      const printed = id.replace(/-rend\d+$/, "");
+      if (printed === id) continue;
+      const node = state.nodes.get(printed);
+      const no = state.measureNo.get(printed);
+      const staff = state.noteStaff[printed];
+      if (node) state.nodes.set(id, node);
+      if (no !== undefined) state.measureNo.set(id, no);
+      if (staff !== undefined) state.noteStaff[id] ??= staff;
+    }
+  }
   state.notes = notes.sort((a, b) => a.on - b.on);
   assignColours();
   state.active.clear();
