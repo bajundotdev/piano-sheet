@@ -47,7 +47,8 @@ def describe(path: Path) -> dict[str, Any]:
         lo, hi = min(pitches, key=lambda p: p.ps), max(pitches, key=lambda p: p.ps)
         info["range"] = {"low": lo.nameWithOctave, "high": hi.nameWithOctave, "lowMidi": int(lo.ps), "highMidi": int(hi.ps)}
     mm = score.recurse().getElementsByClass("MetronomeMark").first()
-    info["bpm"] = round(mm.number) if mm is not None and mm.number else None
+    quarters = mm.getQuarterBPM() if mm is not None else None  # an eighth = 140 is 70 quarter notes a minute
+    info["bpm"] = round(quarters) if quarters else None
     info["annotations"] = expressive.extract_annotation_labels(path)
     return info
 

@@ -557,7 +557,8 @@ def _parse_score_events(score_bytes: bytes, fmt: str, transpose: int) -> tuple[l
 
             mm_marks = list(s.flatten().getElementsByClass(m21_tempo.MetronomeMark))
             if mm_marks and mm_marks[0].number:
-                markings["baseBpm"] = float(mm_marks[0].number)
+                # Quarter notes a minute: an eighth = 140 is 70
+                markings["baseBpm"] = float(mm_marks[0].getQuarterBPM() or mm_marks[0].number)
                 if mm_marks[0].text:
                     _add_label(str(mm_marks[0].text))
 

@@ -725,3 +725,14 @@ def test_client_sends_the_scan_again_when_the_worker_restarted(monkeypatch, scan
     monkeypatch.setattr(rog_client, "_request", jobs)
     assert rog_client.omr_and_annotate(scan)[0] == b"<score/>"
     assert [m for m, _ in jobs.calls] == ["POST", "GET", "POST", "GET"]
+
+
+@pytest.mark.parametrize(("unit", "quarters"), [("eighth", 70.0), ("quarter", 140.0), ("half", 280.0)])
+def test_expressive_tempo_counts_the_printed_note(unit, quarters):
+    mark = (
+        f"<direction><direction-type><metronome><beat-unit>{unit}</beat-unit><per-minute>140</per-minute></metronome>"
+        f'</direction-type><sound tempo="{quarters:g}"/></direction>'
+    )
+    xml = SAMPLE_XML.replace("<!-- imgpos", mark + "<!-- imgpos", 1)
+    _notes, markings = rog_server._parse_score_events(xml.encode(), "musicxml", 0)
+    assert markings["baseBpm"] == quarters

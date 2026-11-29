@@ -152,8 +152,8 @@ DISCRETE_DYNAMICS: frozenset[str] = frozenset(
 
 # Explicit metronome equations: "♩ = 108", "q = 96", "d = 72", "J = 108", "M.M. 120", "120 bpm"
 _METRONOME_EQ_RE = re.compile(
-    r"(?:(?P<unit>[♩♪♫qdJjhHeE])|\bM\.?\s*M\.?)\s*=?\s*(?P<bpm>\d{2,3})\b"
-    r"|(?<![\d.])=\s*(?P<eq_bpm>\d{2,3})\b"
+    r"(?:(?P<unit>[♩♪♫qdJjhHeE])|\bM\.?\s*M\.?)\s*=?\s*(?:ca?\.?\s*)?(?P<bpm>\d{2,3})\b"
+    r"|(?<![\d.])=\s*(?:ca?\.?\s*)?(?P<eq_bpm>\d{2,3})\b"
     r"|\b(?P<num_bpm>\d{2,3})\s*(?:bpm|BPM)\b"
 )
 
@@ -221,6 +221,9 @@ class DetectedAnnotation:
     wedge: str | None = None  # crescendo | diminuendo
     confidence: float = 1.0
     source: str = "tier1"
+    printed_bpm: int | None = None  # the number as printed; bpm is always quarter notes a minute
+    beat_unit: str | None = None  # MusicXML beat unit seen on the page
+    dotted: bool = False
 
 
 @dataclass
@@ -671,6 +674,7 @@ def classify_annotation_text(
                         category="metronome",
                         label=matched_str,
                         bpm=q_bpm,
+                        printed_bpm=val,
                         confidence=confidence,
                         source=source,
                     )
@@ -1755,9 +1759,18 @@ def inject_annotations_into_musicxml(
                 continue
             bpm = explicit_measure_bpm.get((snap.part_idx, snap.measure_idx), det.bpm)
             d_el = _build_direction_element("above")
-            dt = ET.SubElement(d_el, "direction-type")
-            ET.SubElement(dt, "words").text = det.label
-            if bpm is not None:
+            if det.category == "metronome" and det.beat_unit and det.printed_bpm:
+                # Engrave the mark as printed, e.g. an eighth note = 140; the sound is in quarter notes
+                dt_mark = ET.SubElement(d_el, "direction-type")
+                mark = ET.SubElement(dt_mark, "metronome")
+                ET.SubElement(mark, "beat-unit").text = det.beat_unit
+                if det.dotted:
+                    ET.SubElement(mark, "beat-unit-dot")
+                ET.SubElement(mark, "per-minute").text = str(det.printed_bpm)
+            else:
+                dt = ET.SubElement(d_el, "direction-type")
+                ET.SubElement(dt, "words").text = det.label
+            if bpm is not None and not (det.category == "metronome" and det.beat_unit and det.printed_bpm):
                 dt_metro = ET.SubElement(d_el, "direction-type")
                 metro_el = ET.SubElement(dt_metro, "metronome", {"print-object": "no"})
                 ET.SubElement(metro_el, "beat-unit").text = "quarter"
@@ -1978,6 +1991,215 @@ def inject_annotations_into_musicxml(
 # ---------- Top-Level Scan MusicXML Enrichment Pipeline ----------
 
 
+_UNIT_QUARTERS = {"half": 2.0, "quarter": 1.0, "eighth": 0.5}
+
+
+def classify_note_glyph(ink: Any, text_height: float) -> tuple[str, bool] | None:
+    """The note value drawn in a crop (ink > 0) that ends before '=': ("eighth", dotted), or None if it's no note.
+
+    OCR can't read the note of a metronome mark because it's a drawing. A note here is a tall shape with a wide
+    head at the bottom and a stem rising from the head's right side. A hollow head is a half note; ink to the
+    right of the stem is a flag.
+    """
+    import cv2
+    import numpy as np
+
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((ink > 0).astype("uint8"), connectivity=8)
+    for i in sorted(range(1, count), key=lambda c: -int(stats[c][0] + stats[c][2])):  # right to left
+        x, y, w, h, _area = (int(v) for v in stats[i])
+        if h < 1.1 * text_height or not 0.25 * h <= w <= 1.1 * h:
+            continue
+        mask = (labels[y : y + h, x : x + w] == i).astype("uint8")
+        head_h = max(3, int(round(0.32 * h)))
+        head = mask[h - head_h :]
+        head_cols = np.flatnonzero(head.any(axis=0))
+        head_w = int(head_cols[-1] - head_cols[0] + 1)
+        runs = [_longest_run(mask[:, c]) for c in range(w)]
+        stem = int(np.argmax(runs))
+        if runs[stem] < 0.6 * h or head_w < 0.22 * h:
+            continue
+        # The stem is at the head's right: most of the head lies to its left
+        if stem - int(head_cols[0]) < 0.45 * head_w:
+            continue
+        above = mask[: h - head_h]
+        stem_w = max(1, int((np.array(runs) >= 0.55 * h).sum()))
+        if int(above[:, : max(0, stem - stem_w)].sum()) > 0.06 * above.size:
+            continue  # ink left of the stem above the head: a letter such as q or b
+        flag = int(above[:, stem + stem_w :].sum())
+        contours, _ = cv2.findContours(head, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        filled = np.zeros_like(head)
+        cv2.drawContours(filled, contours, -1, 1, cv2.FILLED)
+        hollow = int(head.sum()) < 0.82 * int(filled.sum())
+        dotted = False
+        for j in range(1, count):
+            dx, dy, dw, dh, _ = (int(v) for v in stats[j])
+            small = max(2.0, 0.05 * h) <= min(dw, dh) and max(dw, dh) <= min(0.28 * h, 1.7 * min(dw, dh))
+            beside = x + int(head_cols[-1]) < dx <= x + w + 0.45 * h
+            level = y + h - 1.4 * head_h <= dy + dh / 2 <= y + h
+            if j != i and small and beside and level:
+                dotted = True
+        if hollow:
+            return "half", dotted
+        return ("eighth" if flag > 0.02 * h * h else "quarter"), dotted
+    return None
+
+
+def _longest_run(column: Any) -> int:
+    best = run = 0
+    for v in column:
+        run = run + 1 if v else 0
+        best = max(best, run)
+    return best
+
+
+def _apply_beat_unit(page_bgr: Any, det: DetectedAnnotation, text: str) -> None:
+    """Read the drawn note before '=' and put the tempo in quarter notes."""
+    import cv2
+
+    if det.printed_bpm is None or "=" not in text:
+        return
+    x1, y1, x2, y2 = det.bbox
+    th = y2 - y1
+    # Where '=' is: at the start of "= 140", or after a letter OCR made of the note
+    eq_x = x1 + (x2 - x1) * text.index("=") / max(1, len(text))
+    page_h, page_w = page_bgr.shape[:2]
+    # OCR's box starts early, under the flag of an eighth note, so look past the '=' as well
+    left, right = max(0, int(eq_x - 2.6 * th)), min(page_w, int(eq_x + 0.7 * th))
+    top, bottom = max(0, int(y1 - 1.8 * th)), min(page_h, int(y2 + 0.5 * th))
+    if right - left < 5 or bottom - top < 5:
+        return
+    crop = page_bgr[top:bottom, left:right]
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+    _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    found = classify_note_glyph(ink, 0.75 * th)
+    if found is None:
+        return
+    unit, dotted = found
+    bpm = det.printed_bpm * _UNIT_QUARTERS[unit] * (1.5 if dotted else 1.0)
+    if not 15 <= bpm <= 360:
+        return
+    det.beat_unit, det.dotted, det.bpm = unit, dotted, round(bpm)
+    sign = {"half": "half note", "quarter": "♩", "eighth": "♪"}[unit] + ("." if dotted else "")
+    det.label = f"{sign} = {det.printed_bpm}"
+
+
+def _share_metronome_bpm(found: list[DetectedAnnotation]) -> None:
+    """A tempo word in the same text ("Allegro ♩ = 120") takes the metronome's tempo."""
+    bpm = next((d.bpm for d in found if d.category == "metronome" and d.bpm), None)
+    for d in found:
+        if bpm and d.category == "tempo":
+            d.bpm = bpm
+
+
+# ---------- heading: title and composer ----------
+
+_HEADING_PROMPT = (
+    "This is the heading of a page of sheet music. Return JSON with the printed main title of the piece (the largest "
+    'heading, without any subtitle) and the composer: {"title": "...", "composer": "..."}. Copy the printed words '
+    "exactly. Use an empty string for anything that is not printed."
+)
+_HEADING_SCHEMA = {
+    "type": "object",
+    "properties": {"title": {"type": "string"}, "composer": {"type": "string"}},
+    "required": ["title", "composer"],
+}
+
+
+def _letters(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text.casefold())
+
+
+def _is_printed(text: str, evidence: str) -> bool:
+    """Whether most words of a model's answer really were read on the page by OCR."""
+    words = [w for w in (_letters(t) for t in text.split()) if len(w) >= 3] or [_letters(text)]
+    seen = _letters(evidence)
+    return bool(words[0]) and sum(w in seen for w in words) >= 0.5 * len(words)
+
+
+def read_heading(page_bgr: Any, evidence: str, *, ollama_url: str, ollama_model: str) -> dict[str, str]:
+    """Title and composer from the top of page 1, read by the vision model and kept only if OCR saw the words."""
+    import cv2
+
+    base = ollama_url.strip().rstrip("/")
+    if not ollama_model.strip() or urllib.parse.urlparse(base).scheme not in {"http", "https"}:
+        return {}
+    h, w = page_bgr.shape[:2]
+    crop = page_bgr[: int(0.2 * h)]
+    if w > 1200:
+        crop = cv2.resize(crop, None, fx=1200 / w, fy=1200 / w, interpolation=cv2.INTER_AREA)
+    try:
+        payload = {
+            "model": ollama_model.strip(),
+            "prompt": _HEADING_PROMPT,
+            "images": [_encode_png_base64(crop)],
+            "format": _HEADING_SCHEMA,
+            "stream": False,
+            "options": {"temperature": 0.0},
+        }
+        req = urllib.request.Request(
+            f"{base}/api/generate",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT_S) as resp:
+            answer = json.loads(json.loads(resp.read().decode("utf-8")).get("response", "{}"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, AttributeError) as exc:
+        log.warning("Heading not read by %s: %s", ollama_model, exc)
+        return {}
+    found: dict[str, str] = {}
+    for key in ("title", "composer"):
+        value = answer.get(key) if isinstance(answer, dict) else None
+        value = " ".join(value.split()) if isinstance(value, str) else ""
+        if 0 < len(value) <= 120 and _is_printed(value, evidence):
+            found[key] = value.title() if key == "composer" and value.isupper() else value
+    return found
+
+
+def _set_heading(root: ET.Element, heading: dict[str, str]) -> bool:
+    if title := heading.get("title"):
+        work = root.find("work")
+        if work is None:
+            work = ET.Element("work")
+            root.insert(0, work)
+        el = work.find("work-title")
+        if el is None:
+            el = ET.SubElement(work, "work-title")
+        el.text = title
+        movement = root.find("movement-title")
+        if movement is not None:
+            movement.text = title
+    if composer := heading.get("composer"):
+        ident = root.find("identification")
+        if ident is None:
+            ident = ET.Element("identification")
+            index = next((i for i, c in enumerate(root) if c.tag in {"defaults", "credit", "part-list"}), len(root))
+            root.insert(index, ident)
+        if not any(c.get("type") == "composer" for c in ident.findall("creator")):
+            creator = ET.Element("creator", {"type": "composer"})
+            creator.text = composer
+            ident.insert(0, creator)
+    return bool(heading)
+
+
+def _opening_tempo(page_bgr: Any, boxes: list[_RawOcrBox]) -> list[DetectedAnnotation]:
+    """The tempo printed at the head of page 1, for scores without note positions to place anything else."""
+    found: list[DetectedAnnotation] = []
+    for box in boxes:
+        if box.y2 > 0.3 * page_bgr.shape[0]:
+            continue
+        marks = classify_annotation_text(box.text, bbox=(box.x1, box.y1, box.x2, box.y2), confidence=box.score)
+        for det in marks:
+            if det.category == "metronome":
+                _apply_beat_unit(page_bgr, det, box.text)
+        _share_metronome_bpm(marks)
+        found.extend(d for d in marks if d.category in {"tempo", "metronome"})
+    first: dict[str, DetectedAnnotation] = {}
+    for det in sorted(found, key=lambda d: d.bbox[1]):
+        first.setdefault(det.category, det)
+    return list(first.values())
+
+
 def detect_page_annotations(
     page_bgr: Any,
     page_idx: int,
@@ -2003,6 +2225,10 @@ def detect_page_annotations(
         # Mask confirmed text boxes (never graphic wedges '<'/'>' or isolated '*' stars)
         if non_graphic or (alpha_count >= 2 and box.score >= 0.75 and box.width < 6.5 * box.height):
             text_mask_boxes.append(box)
+        for det in classified:
+            if det.category == "metronome":
+                _apply_beat_unit(page_bgr, det, box.text)
+        _share_metronome_bpm(classified)
         tier1_text.extend(classified)
 
     cv_hairpins = detect_hairpins_cv(page_bgr, page_idx, text_mask_boxes, page_anchors)
@@ -2058,11 +2284,35 @@ def enrich_scan_musicxml(
 
     pages = _load_scan_pages(scan_path)
     anchors = extract_anchors(root, num_pages=len(pages))
+    resolved_model = ollama_model if ollama_model is not None else (OLLAMA_MODEL or config.OLLAMA_MODEL)
+    resolved_url = ollama_url if ollama_url is not None else (OLLAMA_URL or config.OLLAMA_URL)
+    heading: dict[str, str] = {}
+    boxes: list[_RawOcrBox] = []
+    if pages:
+        # The top of the page on its own: small headings get lost when OCR scales a whole page down
+        top = pages[0][: int(0.3 * pages[0].shape[0])]
+        boxes = _run_rapidocr_boxes(top)
+        evidence = " ".join([root.findtext("work/work-title") or "", *(b.text for b in boxes)])
+        heading = read_heading(pages[0], evidence, ollama_url=resolved_url or "", ollama_model=resolved_model or "")
+        _set_heading(root, heading)
     if not anchors:
-        # homr drops its note positions when it merges PDF pages, so nothing found could be placed:
-        # skip minutes of OCR and vision-model work.
-        log.info("No note positions in %s; skipping annotation", xml_path.name)
-        return {"path": str(xml_path), "pages": len(pages), "anchors": 0, "added": 0, "annotations": [], "items": []}
+        # homr drops its note positions when it merges PDF pages, so only the opening tempo can be placed:
+        # skip minutes of OCR and vision-model work on the rest.
+        log.info("No note positions in %s; only its heading and opening tempo are read", xml_path.name)
+        opening = _opening_tempo(pages[0], boxes) if pages else []
+        injected = inject_annotations_into_musicxml(root, anchors, opening)
+        if injected or heading:
+            _write_xml_atomic(tree, xml_path)
+        labels = list(dict.fromkeys(i["label"] for i in injected))
+        return {
+            "path": str(xml_path),
+            "pages": len(pages),
+            "anchors": 0,
+            "added": len(injected),
+            "annotations": labels,
+            "items": injected,
+            "heading": heading,
+        }
     anchors_by_page: dict[int, list[NoteAnchor]] = {}
     for a in anchors:
         anchors_by_page.setdefault(a.page_idx, []).append(a)
@@ -2080,7 +2330,7 @@ def enrich_scan_musicxml(
         )
 
     injected = inject_annotations_into_musicxml(root, anchors, all_detections)
-    if injected:
+    if injected or heading:
         _write_xml_atomic(tree, xml_path)
 
     dedup_labels: list[str] = []
@@ -2098,4 +2348,5 @@ def enrich_scan_musicxml(
         "added": len(injected),
         "annotations": dedup_labels,
         "items": injected,
+        "heading": heading,
     }

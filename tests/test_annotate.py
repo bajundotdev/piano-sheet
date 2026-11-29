@@ -634,7 +634,120 @@ def test_enrich_skips_the_slow_work_when_there_is_nowhere_to_place_annotations(m
         '<score-partwise><part id="P1"><measure number="1"><note><pitch><step>C</step><octave>4</octave></pitch>'
         "<duration>4</duration></note></measure></part></score-partwise>"
     )
-    monkeypatch.setattr(annotate, "_load_scan_pages", lambda _p: [object()] * 10)
+    monkeypatch.setattr(annotate, "_load_scan_pages", lambda _p: [np.full((100, 80, 3), 255, np.uint8)] * 10)
+    monkeypatch.setattr(annotate, "_run_rapidocr_boxes", lambda _t: [])
     monkeypatch.setattr(annotate, "detect_page_annotations", lambda *_a, **_k: pytest.fail("OCR ran for nothing"))
     out = annotate.enrich_scan_musicxml(tmp_path / "scan.pdf", xml)
     assert (out["pages"], out["anchors"], out["added"]) == (10, 0, 0)
+
+
+# ---------- drawn metronome notes, headings ----------
+
+
+def _note(unit: str, dotted: bool = False, scale: float = 1.0) -> np.ndarray:
+    """Ink of a note as engraved in a metronome mark: head bottom left, stem on its right, flag to the right."""
+    img = np.zeros((140, 160), np.uint8)
+    cv2.ellipse(img, (60, 110), (16, 11), -20, 0, 360, 255, 5 if unit == "half" else -1)
+    cv2.line(img, (75, 106), (75, 30), 255, 3)
+    if unit == "eighth":
+        cv2.fillPoly(img, [np.array([[75, 30], [80, 46], [97, 62], [95, 82], [88, 66], [75, 52]], np.int32)], 255)
+    if dotted:
+        cv2.circle(img, (100, 106), 5, 255, -1)
+    return cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+
+@pytest.mark.parametrize("scale", [0.5, 1.0, 2.0])
+@pytest.mark.parametrize("dotted", [False, True])
+@pytest.mark.parametrize("unit", ["eighth", "quarter", "half"])
+def test_note_glyphs_are_told_apart(unit, dotted, scale):
+    ink = (_note(unit, dotted, scale) > 127).astype(np.uint8)
+    assert annotate.classify_note_glyph(ink, 45 * scale) == (unit, dotted)
+
+
+@pytest.mark.parametrize("letter", ["q", "b", "J", "T", "h", "x"])
+def test_letters_are_not_notes(letter):
+    img = np.zeros((140, 160), np.uint8)
+    cv2.putText(img, letter, (40, 100), cv2.FONT_HERSHEY_SIMPLEX, 2.6, 255, 6)
+    assert annotate.classify_note_glyph((img > 127).astype(np.uint8), 45) is None
+
+
+def _page_with_tempo(unit: str, dotted: bool = False) -> tuple[np.ndarray, annotate._RawOcrBox]:
+    page = np.full((1000, 800, 3), 255, np.uint8)
+    glyph = _note(unit, dotted, 0.5)
+    page[100 : 100 + glyph.shape[0], 200 : 200 + glyph.shape[1]][glyph > 127] = 0
+    cv2.line(page, (262, 136), (274, 136), (0, 0, 0), 2)  # the "="
+    cv2.line(page, (262, 142), (274, 142), (0, 0, 0), 2)
+    # As on a real page, the box starts left of the "=", under the note's flag
+    return page, annotate._RawOcrBox("= 140", 242.0, 126.0, 320.0, 152.0, 0.94)
+
+
+@pytest.mark.parametrize(
+    ("unit", "dotted", "quarters", "label"),
+    [("eighth", False, 70, "♪ = 140"), ("quarter", False, 140, "♩ = 140"), ("quarter", True, 210, "♩. = 140")],
+)
+def test_tempo_uses_the_printed_note(unit, dotted, quarters, label):
+    page, box = _page_with_tempo(unit, dotted)
+    (det,) = annotate._opening_tempo(page, [box])
+    assert (det.beat_unit, det.dotted, det.bpm, det.printed_bpm, det.label) == (unit, dotted, quarters, 140, label)
+
+
+def test_circa_tempo_is_read():
+    (det,) = annotate.classify_annotation_text("= ca. 72")
+    assert (det.category, det.bpm) == ("metronome", 72)
+
+
+MERGED = (
+    '<score-partwise version="4.0"><work><work-title>Holy (For Choir) Night</work-title></work><identification/>'
+    '<part-list><score-part id="P1"><part-name>V</part-name></score-part></part-list><part id="P1">'
+    '<measure number="1"><attributes><divisions>2</divisions><time><beats>12</beats><beat-type>8</beat-type></time>'
+    "<clef><sign>G</sign><line>2</line></clef></attributes><note><pitch><step>C</step><octave>4</octave></pitch>"
+    "<duration>12</duration><type>whole</type><dot/></note></measure></part></score-partwise>"
+)
+
+
+def test_merged_pdf_gets_its_heading_and_printed_tempo(monkeypatch, tmp_path):
+    xml = tmp_path / "merged.musicxml"
+    xml.write_text(MERGED)
+    page, box = _page_with_tempo("eighth")
+    monkeypatch.setattr(annotate, "_load_scan_pages", lambda _p: [page] * 3)
+    monkeypatch.setattr(annotate, "_run_rapidocr_boxes", lambda _t: [box, annotate._RawOcrBox("Music by Adolphe A dam", 0, 10, 90, 20, 1)])
+    monkeypatch.setattr(annotate, "detect_page_annotations", lambda *_a, **_k: pytest.fail("OCR ran on every page"))
+    monkeypatch.setattr(annotate, "read_heading", lambda *_a, **_k: {"title": "O Holy Night", "composer": "Adolphe Adam"})
+    out = annotate.enrich_scan_musicxml(tmp_path / "scan.pdf", xml)
+    assert out["annotations"] == ["♪ = 140"]
+    root = ET.parse(xml).getroot()
+    assert root.findtext("work/work-title") == "O Holy Night"
+    assert root.findtext("identification/creator") == "Adolphe Adam"
+    assert (root.findtext(".//metronome/beat-unit"), root.findtext(".//metronome/per-minute")) == ("eighth", "140")
+    assert root.find(".//sound").get("tempo") == "70"
+    info = analysis.describe(xml)
+    assert (info["bpm"], info["title"], info["composer"]) == (70, "O Holy Night", "Adolphe Adam")
+    # A 12/8 bar is 6 quarter notes: at 70 a minute it lasts about 5.1 s
+    assert engrave.engrave(xml, expressive=False)["durationMs"] == pytest.approx(6 * 60000 / 70, rel=0.02)
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ({"title": "O Holy Night", "composer": "ADOLPHE ADAM"}, {"title": "O Holy Night", "composer": "Adolphe Adam"}),
+        ({"title": "Silent Night Moonlight Sonata", "composer": "Ludwig Beethoven"}, {}),
+        ({"title": "", "composer": None}, {}),
+        ("nonsense", {}),
+    ],
+)
+def test_heading_is_kept_only_when_it_is_on_the_page(monkeypatch, answer, expected):
+    body = json.dumps({"response": json.dumps(answer)}).encode()
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_k: io.BytesIO(body))
+    page = np.full((500, 400, 3), 255, np.uint8)
+    evidence = "Holy (For T-1) Night Music by Adolphe A dam"
+    assert annotate.read_heading(page, evidence, ollama_url="http://o:11434", ollama_model="m") == expected
+
+
+def test_heading_failure_keeps_the_scan(monkeypatch):
+    def down(*_a, **_k):
+        raise urllib.error.URLError("asleep")
+
+    monkeypatch.setattr(urllib.request, "urlopen", down)
+    page = np.full((500, 400, 3), 255, np.uint8)
+    assert annotate.read_heading(page, "x", ollama_url="http://o:11434", ollama_model="m") == {}
+
