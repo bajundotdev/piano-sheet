@@ -2058,6 +2058,11 @@ def enrich_scan_musicxml(
 
     pages = _load_scan_pages(scan_path)
     anchors = extract_anchors(root, num_pages=len(pages))
+    if not anchors:
+        # homr drops its note positions when it merges PDF pages, so nothing found could be placed:
+        # skip minutes of OCR and vision-model work.
+        log.info("No note positions in %s; skipping annotation", xml_path.name)
+        return {"path": str(xml_path), "pages": len(pages), "anchors": 0, "added": 0, "annotations": [], "items": []}
     anchors_by_page: dict[int, list[NoteAnchor]] = {}
     for a in anchors:
         anchors_by_page.setdefault(a.page_idx, []).append(a)

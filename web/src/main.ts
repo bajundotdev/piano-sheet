@@ -9,6 +9,7 @@ import { initPlayer, pause, seekBy, setAudio, showMeasure, togglePlay } from "./
 import {
   debounce, hear, initParts, loadInfo, loadScore, render, setExpressive, setTranspose, setZoom,
 } from "./score";
+import { addScan, initScans } from "./scans";
 import { audibleStaff, state } from "./state";
 import { stopMic, toggleMic } from "./tuner";
 import type { AiWorkerStatus, Health, Sample, ScoreMeta } from "./types";
@@ -297,15 +298,11 @@ async function openSample(file: string): Promise<void> {
 // ---------- opening files and the ABC editor ----------
 
 async function upload(file: File): Promise<void> {
-  const scan = /\.(png|jpe?g|pdf)$/i.test(file.name);
-  setStatus(
-    scan
-      ? state.aiWorker?.online
-        ? `Reading ${file.name} on ROG GPU…`
-        : `Reading ${file.name} with homr. A page usually takes 20–60 seconds.`
-      : `Opening ${file.name}…`,
-    "busy",
-  );
+  if (/\.(png|jpe?g|pdf)$/i.test(file.name)) {
+    await addScan(file);
+    return;
+  }
+  setStatus(`Opening ${file.name}…`, "busy");
   const body = new FormData();
   body.append("file", file);
   try {
@@ -414,10 +411,10 @@ function initShortcuts(): void {
 
 // ---------- boot ----------
 
-function openFromHash(): void {
+async function openFromHash(): Promise<void> {
   const id = location.hash.slice(1);
   if (!/^[0-9a-f]{32}$/.test(id) || id === state.id) return;
-  api<ScoreMeta>(`/api/scores/${id}`)
+  await api<ScoreMeta>(`/api/scores/${id}`)
     .then((m) => loadScore(m))
     .catch(() => history.replaceState(null, "", location.pathname));
 }
@@ -433,5 +430,6 @@ initArrange();
 initShortcuts();
 el.play.addEventListener("click", () => audioCtx(), { capture: true });
 await Promise.all([loadHealth(), loadSamples().catch(() => undefined)]);
-addEventListener("hashchange", openFromHash);
-openFromHash();
+addEventListener("hashchange", () => void openFromHash());
+await openFromHash();
+initScans((meta) => loadScore(meta)); // after the open score is known, so a finished scan doesn't replace it

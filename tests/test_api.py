@@ -355,3 +355,112 @@ def test_note_audition(client):
     assert r.status_code == 200
     assert r.content[:4] == b"RIFF"
     assert "immutable" in r.headers["cache-control"]
+
+
+# ---------- background scans ----------
+
+
+def _await_scan(client, scan_id):
+    import time
+
+    for _ in range(200):
+        job = client.get(f"/api/scans/{scan_id}").json()
+        if job["status"] != "running":
+            return job
+        time.sleep(0.02)
+    raise AssertionError("scan never ended")
+
+
+def test_scan_runs_in_the_background_and_becomes_a_score(client, monkeypatch):
+    def read(src, progress=None):
+        progress("reading", 2, 3)
+        out = src.with_suffix(".musicxml")
+        main.abc.to_musicxml(main.SAMPLES_DIR / "ode-to-joy-satb.abc", out)
+        return out
+
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", read)
+    r = client.post("/api/scans", files={"file": ("page.pdf", b"%PDF", "application/pdf")})
+    assert r.status_code == 202
+    job = _await_scan(client, r.json()["id"])
+    assert job["status"] == "done", job
+    assert (job["page"], job["pages"], job["percent"]) == (2, 3, 100.0)
+    assert job["name"] == "page.pdf"
+    assert job["score"]["origin"] == "omr"
+    assert client.get(f"/api/scores/{job['score']['id']}/render").status_code == 200
+
+
+def test_failed_scan_is_reported_and_logged(client, monkeypatch, caplog):
+    def read(src, progress=None):
+        raise main.omr.OmrError("The ROG laptop couldn't be reached")
+
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", read)
+    monkeypatch.setattr(main.log, "propagate", True)
+    job = _await_scan(client, client.post("/api/scans", files={"file": ("p.png", b"png", "image/png")}).json()["id"])
+    assert job["status"] == "error" and "couldn't be reached" in job["error"]
+    assert "couldn't be reached" in caplog.text
+
+
+def test_only_scans_are_accepted_and_unknown_scans_are_404(client):
+    assert client.post("/api/scans", files={"file": ("a.abc", b"X:1", "text/plain")}).status_code == 415
+    assert client.get("/api/scans/nope").status_code == 404
+
+
+def _scan_upload(client, key=None):
+    headers = {"X-Upload-Key": key} if key else {}
+    return client.post("/api/scans", files={"file": ("p.png", b"png", "image/png")}, headers=headers)
+
+
+def _fake_read(src, progress=None):
+    out = src.with_suffix(".musicxml")
+    main.abc.to_musicxml(main.SAMPLES_DIR / "ode-to-joy-satb.abc", out)
+    return out
+
+
+def test_scan_percent_rises_with_the_pages():
+    steps = [("sending", 0, 0), ("queued", 0, 0), ("starting", 0, 0), *(("reading", p, 10) for p in range(1, 11)), ("annotating", 0, 0)]
+    values = [main._scan_percent(*s) for s in steps]
+    assert values == sorted(values) and values[0] == 10 and values[-1] < 100
+
+
+def test_running_scans_are_listed_so_a_refreshed_page_finds_them(client, monkeypatch):
+    import threading
+
+    release = threading.Event()
+
+    def read(src, progress=None):
+        progress("reading", 5, 10)
+        assert release.wait(10)
+        return _fake_read(src)
+
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", read)
+    started = _scan_upload(client).json()
+    try:
+        for _ in range(100):
+            row = next(j for j in client.get("/api/scans").json() if j["id"] == started["id"])
+            if row["page"] == 5:
+                break
+            __import__("time").sleep(0.02)
+        assert (row["status"], row["page"], row["pages"], row["percent"]) == ("running", 5, 10, 48.8)
+        assert client.delete(f"/api/scans/{started['id']}").status_code == 409, "a running scan can't be dismissed"
+    finally:
+        release.set()
+    _await_scan(client, started["id"])
+    assert client.delete(f"/api/scans/{started['id']}").status_code == 204
+    assert all(j["id"] != started["id"] for j in client.get("/api/scans").json())
+
+
+def test_sending_an_upload_again_returns_the_same_scan(client, monkeypatch):
+    import uuid
+
+    reads = []
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", lambda src, progress=None: (reads.append(1), _fake_read(src))[1])
+    key = uuid.uuid4().hex
+    first = _scan_upload(client, key).json()
+    job = _await_scan(client, first["id"])
+    assert _scan_upload(client, key).json()["id"] == first["id"]
+    # The app restarted after the scan had become a score: found by its key, not read again
+    main._scans.clear()
+    again = _scan_upload(client, key).json()
+    assert again["status"] == "done" and again["score"]["id"] == job["score"]["id"]
+    assert len(reads) == 1
+    assert _scan_upload(client, "not-a-key").status_code == 422

@@ -23,7 +23,8 @@
 <body class="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
 
   <!-- ===== Top bar ===== -->
-  <header class="z-30 flex h-14 items-center gap-1 border-b border-line bg-panel px-3 sm:gap-2 sm:px-4">
+  <div id="top" class="z-30 min-w-0">
+  <header class="flex h-14 items-center gap-1 border-b border-line bg-panel px-3 sm:gap-2 sm:px-4">
     <a href="/" class="mr-1 flex items-center gap-2 rounded-lg pr-2 font-extrabold tracking-tight sm:mr-3" aria-label="Sheet Piano home">
       <span class="grid size-8 place-items-center rounded-lg bg-accent text-white">
         <svg viewBox="0 0 24 24" class="size-[18px]" fill="currentColor" aria-hidden="true"><path d="M15 4v10.9a3 3 0 1 1-1.5-2.6V7.2L9 8.3v9a3 3 0 1 1-1.5-2.6V7.1z"/></svg>
@@ -53,6 +54,9 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/></svg>
     </button>
   </header>
+  <!-- Scans being uploaded and read: stays put whichever score is open -->
+  <ul id="scans" aria-label="Scans in progress" class="max-h-[40vh] divide-y divide-line overflow-y-auto border-b border-line bg-panel" hidden></ul>
+  </div>
 
   <!-- Menus (popover API: light dismiss, Esc to close) -->
   <div id="menu-file" popover class="menu">
@@ -110,7 +114,7 @@
     </main>
 
     <!-- Side panel: sits beside the sheet only; the keyboard dock below keeps its full width -->
-    <aside id="sidebar" class="flex w-[22rem] max-w-[90vw] shrink-0 flex-col border-l border-line bg-panel max-md:absolute max-md:top-14 max-md:right-0 max-md:bottom-[var(--dock-h,0px)] max-md:z-20 max-md:shadow-2xl" aria-label="Score tools">
+    <aside id="sidebar" class="flex w-[22rem] max-w-[90vw] shrink-0 flex-col border-l border-line bg-panel max-md:absolute max-md:top-[var(--top-h,3.5rem)] max-md:right-0 max-md:bottom-[var(--dock-h,0px)] max-md:z-20 max-md:shadow-2xl" aria-label="Score tools">
       <div role="tablist" aria-label="Panels" class="flex gap-1 overflow-x-auto border-b border-line px-3 pt-3" id="tabs">
         <button type="button" role="tab" class="tab" data-tab="parts" id="tab-parts" aria-controls="panel-parts" aria-selected="true">Parts</button>
         <button type="button" role="tab" class="tab" data-tab="arrange" id="tab-arrange" aria-controls="panel-arrange" aria-selected="false" tabindex="-1">Arrange</button>

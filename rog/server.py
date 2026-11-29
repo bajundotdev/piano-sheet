@@ -9,6 +9,7 @@ Endpoints:
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import io
 import json
@@ -17,6 +18,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -24,7 +26,10 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
+from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -34,6 +39,8 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 log = logging.getLogger(__name__)
+
+Progress = Callable[[str, int, int], None]  # stage, page, pages
 
 SCAN_EXT = {".png", ".jpg", ".jpeg", ".pdf"}
 TICKS_PER_BEAT = 480
@@ -265,10 +272,47 @@ def _load_pianist_checkpoint() -> Any:
         return _pianist_model
 
 
+_GPU_CHECK = """
+import pathlib, sys
+import homr, onnxruntime as ort
+models = sorted(pathlib.Path(homr.__file__).parent.rglob("*.onnx"), key=lambda p: p.stat().st_size)
+ort.set_default_logger_severity(4)
+session = ort.InferenceSession(str(models[0]), providers=["CUDAExecutionProvider"])
+sys.exit(0 if "CUDAExecutionProvider" in session.get_providers() else 3)
+"""
+_omr_gpu: bool | None = None
+_omr_gpu_started = False
+
+
+def _check_omr_gpu() -> None:
+    global _omr_gpu
+    try:
+        proc = subprocess.run([sys.executable, "-c", _GPU_CHECK], capture_output=True, timeout=60)
+        ok = proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    if not ok:
+        log.warning("homr cannot use the GPU: CUDA did not load in onnxruntime")
+    _omr_gpu = ok
+
+
+def _omr_uses_gpu() -> bool | None:
+    """Whether a model really loads on CUDA: onnxruntime lists the provider even when its libraries are missing.
+
+    Checked once in the background so /health stays quick; None until the answer is in.
+    """
+    global _omr_gpu_started
+    with _probe_lock:
+        if not _omr_gpu_started:
+            _omr_gpu_started = True
+            threading.Thread(target=_check_omr_gpu, daemon=True, name="omr-gpu-check").start()
+    return _omr_gpu
+
+
 def _active_models(gpu_info: dict[str, Any], ollama_info: dict[str, Any]) -> list[str]:
     models: list[str] = []
     if _homr_executable() is not None:
-        models.append("homr-gpu" if gpu_info["cuda"] else "homr")
+        models.append({True: "homr-gpu", False: "homr-cpu", None: "homr"}[_omr_uses_gpu()])
     if _rapidocr_available():
         models.append("rapidocr")
     vlm = ollama_info.get("model")
@@ -284,26 +328,80 @@ def _active_models(gpu_info: dict[str, Any], ollama_info: dict[str, Any]) -> lis
 # ---------- OMR + Annotation Grounding Pipeline ----------
 
 
-def _run_homr(scan_path: Path) -> Path:
+def _omr_timeout_s(pages: int) -> int:
+    """Time limit for one scan: OMR_TIMEOUT_S if set, else a minute to start plus a minute a page."""
+    return _env_int("OMR_TIMEOUT_S", 0) or 60 + 60 * max(1, pages)
+
+
+def _page_count(scan_path: Path) -> int:
+    if scan_path.suffix.lower() != ".pdf":
+        return 1
+    try:
+        import pypdfium2 as pdfium  # type: ignore[import-not-found]
+
+        pdf = pdfium.PdfDocument(str(scan_path))
+        try:
+            return len(pdf)
+        finally:
+            pdf.close()
+    except Exception:
+        return 1
+
+
+def _run_homr(scan_path: Path, progress: Progress | None = None) -> Path:
     exe = _homr_executable()
     if exe is None:
         raise HTTPException(503, "homr is not installed on the ROG AI worker.")
-    timeout_s = _env_int("OMR_TIMEOUT_S", 180)
+    pages = _page_count(scan_path)
+    timeout_s = _omr_timeout_s(pages)
     out = scan_path.with_suffix(".musicxml")
-    try:
-        proc = subprocess.run(
-            [exe, str(scan_path)],
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            cwd=scan_path.parent,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise HTTPException(504, f"GPU homr timed out after {timeout_s}s.") from exc
+    tail: deque[str] = deque(maxlen=12)
+    timed_out = threading.Event()
+    # Own process group: a timeout must also end anything homr started, or reading its output never finishes.
+    proc = subprocess.Popen(
+        [exe, str(scan_path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        cwd=scan_path.parent,
+        start_new_session=True,
+    )
 
+    def kill() -> None:
+        timed_out.set()
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    timer = threading.Timer(timeout_s, kill)
+    timer.start()
+    page = 0
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            tail.append(line)
+            if line.startswith("Processing "):
+                page = min(page + 1, pages)
+                if progress:
+                    progress("reading", page, pages)
+            elif "falling back to CPU" in line:
+                log.warning("homr is running on the CPU: the CUDA libraries did not load")
+        proc.wait()
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            kill()
+            proc.wait()
+
+    if timed_out.is_set() and not out.is_file():
+        raise HTTPException(504, f"homr took longer than {timeout_s}s for {pages} page(s); it stopped at page {page}.")
     if proc.returncode != 0 or not out.is_file():
-        tail = " ".join((proc.stderr or proc.stdout).strip().splitlines()[-6:])
-        raise HTTPException(422, f"homr could not read this scan. {tail}".strip())
+        raise HTTPException(422, f"homr could not read this scan. {' '.join(list(tail)[-6:])}".strip())
     return out
 
 
@@ -805,9 +903,7 @@ def health() -> dict[str, Any]:
     }
 
 
-@app.post("/v1/omr")
-def omr_endpoint(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
-    t0 = time.perf_counter()
+def _receive_scan(file: UploadFile) -> tuple[str, str, bytes]:
     try:
         raw_name = Path(file.filename or "scan.png")
         stem = (raw_name.stem[:120] or "scan").replace("/", "_").replace("\\", "_")
@@ -829,16 +925,24 @@ def omr_endpoint(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
     finally:
         file.file.close()
 
+    return stem, ext, scan_bytes
+
+
+def _read_scan(stem: str, ext: str, scan_bytes: bytes, progress: Progress | None = None) -> dict[str, Any]:
+    t0 = time.perf_counter()
     gpu_info = _probe_gpu()
     with tempfile.TemporaryDirectory(prefix="rog-omr-") as tmp_dir:
         scan_path = Path(tmp_dir) / f"source{ext}"
         scan_path.write_bytes(scan_bytes)
-        xml_path = _run_homr(scan_path)
+        xml_path = _run_homr(scan_path, progress)
+        if progress:
+            progress("annotating", 0, 0)
         enrich_summary = _enrich_scan_annotations(scan_path, xml_path)
         _normalize_piano_programs(xml_path)
         xml_bytes = xml_path.read_bytes()
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    log.info("read %s%s in %.1f s", stem, ext, elapsed_ms / 1000.0)
     return {
         "filename": f"{stem}.musicxml",
         "musicxml": xml_bytes.decode("utf-8", errors="replace"),
@@ -853,6 +957,75 @@ def omr_endpoint(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
             "ollamaModel": _ollama_model() or None,
         },
     }
+
+
+_gpu_lock = threading.Lock()  # one scan at a time: the models would not fit the GPU twice
+
+
+@app.post("/v1/omr")
+def omr_endpoint(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+    scan = _receive_scan(file)
+    with _gpu_lock:
+        return _read_scan(*scan)
+
+
+# A scan takes minutes, longer than one HTTP request over Wi-Fi should stay open, so it runs as a job to poll.
+JOB_TTL_S = 3600.0
+_jobs: dict[str, dict[str, Any]] = {}
+_jobs_lock = threading.Lock()
+
+
+def _run_job(job_id: str, scan: tuple[str, str, bytes]) -> None:
+    def update(**kw: Any) -> None:
+        with _jobs_lock:
+            _jobs[job_id].update(kw, updated=time.monotonic())
+
+    try:
+        with _gpu_lock:
+            update(status="running", stage="starting")
+            result = _read_scan(*scan, lambda stage, page, pages: update(stage=stage, page=page, pages=pages))
+        update(status="done", result=result)
+    except HTTPException as exc:
+        log.warning("scan job %s failed: %s", job_id, exc.detail)
+        update(status="error", code=exc.status_code, error=str(exc.detail))
+    except Exception as exc:
+        log.exception("scan job %s failed", job_id)
+        update(status="error", code=500, error=f"The scan failed: {exc}")
+
+
+@app.post("/v1/omr/jobs", status_code=202)
+def start_omr_job(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+    scan = _receive_scan(file)
+    digest = hashlib.sha256(scan[1].encode() + scan[2]).hexdigest()
+    job_id = uuid.uuid4().hex
+    now = time.monotonic()
+    with _jobs_lock:
+        for old in [k for k, j in _jobs.items() if j["status"] in ("done", "error") and now - j["updated"] > JOB_TTL_S]:
+            del _jobs[old]
+        # The app restarted and sent the scan again: rejoin the job instead of reading it twice.
+        same = next((j for j in _jobs.values() if j["digest"] == digest and j["status"] in ("queued", "running")), None)
+        if same is not None:
+            return {"id": same["id"], "status": same["status"]}
+        _jobs[job_id] = {
+            "id": job_id,
+            "status": "queued",
+            "stage": "queued",
+            "page": 0,
+            "pages": 0,
+            "digest": digest,
+            "updated": now,
+        }
+    threading.Thread(target=_run_job, args=(job_id, scan), daemon=True, name=f"omr-{job_id[:8]}").start()
+    return {"id": job_id, "status": "queued"}
+
+
+@app.get("/v1/omr/jobs/{job_id}")
+def get_omr_job(job_id: str) -> dict[str, Any]:
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if job is None:
+            raise HTTPException(404, "Unknown scan job (the worker may have restarted).")
+        return {k: v for k, v in job.items() if k not in ("updated", "digest")}
 
 
 @app.post("/v1/expressive")

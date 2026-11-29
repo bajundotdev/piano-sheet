@@ -26,7 +26,7 @@ Open http://localhost:8000. On first start, the `soundfont` service downloads th
 
 ### Deploying the ROG Laptop NVIDIA GPU Worker (`rog/`)
 
-All heavy AI weights (`homr[gpu]`, `RapidOCR`, `Ollama` `Qwen2.5-VL`, CUDA neural phrasing) live in `rog/` so the Mac container stays lean (`WITH_OMR=0`):
+All heavy AI weights (`homr[cuda]`, `RapidOCR`, `Ollama` `Qwen2.5-VL`, CUDA neural phrasing) live in `rog/` so the Mac container stays lean (`WITH_OMR=0`):
 
 ```bash
 ./rog/deploy.sh --check          # pre-flight check over SSH/Tailscale (rog-ai)
@@ -105,7 +105,7 @@ Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `
 
 ## Tests
 
-The full 160-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
+The full 177-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
 
 ```bash
 docker compose --profile test run --rm --build test

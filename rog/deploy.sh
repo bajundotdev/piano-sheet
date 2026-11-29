@@ -83,8 +83,13 @@ if [[ "${MODE}" == "user-service" ]]; then
     cd ${ROG_DIR}
     uv python install 3.12
     uv venv .venv --python 3.12 --allow-existing
-    uv pip install --python .venv/bin/python --index-url https://download.pytorch.org/whl/cu124 'torch>=2.5'
-    uv pip install --python .venv/bin/python -r rog/pyproject.toml 'nvidia-cudnn-cu12' 'nvidia-cublas-cu12' 'nvidia-cuda-runtime-cu12'
+    # CUDA 12 packages share folders with the CUDA 13 ones onnxruntime needs, so clear the old set first.
+    OLD=\$(uv pip list --python .venv/bin/python --format=freeze | grep -E '^(torch|nvidia-.*-cu12|nvidia-cusparselt.*)==' | cut -d= -f1 || true)
+    if [ -n \"\$OLD\" ]; then
+      uv pip uninstall --python .venv/bin/python \$OLD
+      uv pip list --python .venv/bin/python --format=freeze | (grep -E '^nvidia-' || true) | cut -d= -f1 | xargs -r uv pip uninstall --python .venv/bin/python
+    fi
+    uv pip install --python .venv/bin/python -r rog/pyproject.toml
     .venv/bin/python -c \"import pathlib, homr.transformer.configs as c; p = pathlib.Path(c.__file__); p.write_text(p.read_text().replace('pytorch_model_566-ccd1cb311c368b5711dd238d2464c615397a3f2b', 'pytorch_model_617-b37c78a93962ecd3b4d64c17c1e4e9452e695497'))\"
     .venv/bin/homr --init
     if command -v ollama >/dev/null 2>&1; then
@@ -184,9 +189,9 @@ if [[ -n "${ROG_AI_TOKEN}" ]]; then
 fi
 
 for _ in {1..30}; do
-  if curl -fsS --max-time 3 "${AUTH_ARGS[@]}" "http://${ROG_HOST}:${ROG_AI_PORT}/health" >/dev/null 2>&1; then
+  if curl -fsS --max-time 3 ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} "http://${ROG_HOST}:${ROG_AI_PORT}/health" >/dev/null 2>&1; then
     echo "==> ROG GPU AI worker is LIVE:"
-    curl -fsS --max-time 3 "${AUTH_ARGS[@]}" "http://${ROG_HOST}:${ROG_AI_PORT}/health"
+    curl -fsS --max-time 3 ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} "http://${ROG_HOST}:${ROG_AI_PORT}/health"
     echo ""
     echo ""
     echo "Add to .env on your Mac:"

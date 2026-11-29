@@ -7,6 +7,8 @@ function byId<T extends HTMLElement>(id: string): T {
 }
 
 export const el = {
+  top: byId<HTMLDivElement>("top"),
+  scans: byId<HTMLUListElement>("scans"),
   title: byId<HTMLHeadingElement>("title"),
   facts: byId<HTMLParagraphElement>("facts"),
   status: byId<HTMLParagraphElement>("status"),

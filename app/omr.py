@@ -6,11 +6,13 @@ import shutil
 import subprocess
 import sys
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from . import config
 from .annotate import enrich_scan_musicxml
 from .config import ANNOTATE_SCANS, OMR_TIMEOUT_S
+from .rog_client import RogUnavailableError
 
 log = logging.getLogger(__name__)
 _INIT_ANNOTATE_SCANS = ANNOTATE_SCANS
@@ -61,7 +63,7 @@ def _should_annotate() -> bool:
     return bool(config.ANNOTATE_SCANS)
 
 
-def scan_to_musicxml(scan: Path) -> Path:
+def scan_to_musicxml(scan: Path, progress: Callable[[str, int, int], None] | None = None) -> Path:
     """Write <stem>.musicxml next to the input scan (PDF pages merged into one file)."""
     resolved = scan.resolve()
     out = resolved.with_suffix(".musicxml")
@@ -69,11 +71,16 @@ def scan_to_musicxml(scan: Path) -> Path:
     rc = _rog_client()
     if rc is not None and rc.configured():
         try:
-            xml_bytes, _summary = rc.omr_and_annotate(resolved)
+            xml_bytes, _summary = rc.omr_and_annotate(resolved, progress)
+        except RogUnavailableError as exc:
+            if _homr() is None:
+                raise OmrError(f"The ROG laptop couldn't be reached, so this scan wasn't read. {exc}") from exc
+            log.warning("ROG worker unavailable (%s); reading %s with the local homr", exc, resolved.name)
         except Exception as exc:
             raise OmrError(f"ROG GPU OMR could not read this scan: {exc}") from exc
-        _write_bytes_atomic(out, xml_bytes)
-        return out
+        else:
+            _write_bytes_atomic(out, xml_bytes)
+            return out
 
     exe = _homr()
     if exe is None:

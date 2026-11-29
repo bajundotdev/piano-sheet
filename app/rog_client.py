@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,11 +21,21 @@ DEFAULT_CONNECT_TIMEOUT_S = 1.5
 DEFAULT_OMR_TIMEOUT_S = 90.0
 DEFAULT_EXP_TIMEOUT_S = 15.0
 DEFAULT_HEALTH_TTL_S = 5.0
+DEFAULT_OMR_MAX_S = 1800.0  # whole scan, queueing included
+DEFAULT_OMR_CONNECT_TIMEOUT_S = 10.0  # a scan is worth waiting for; status checks are not
+JOB_POLL_S = 1.0
+JOB_LOST_S = 60.0  # how long the worker may be unreachable while it reads a scan
 _MAX_IDLE_PER_ORIGIN = 4
+
+Progress = Callable[[str, int, int], None]  # stage, page, pages
 
 
 class RogError(RuntimeError):
     """Error returned by or while communicating with the ROG GPU AI worker."""
+
+
+class RogJobLostError(RogError):
+    """The worker no longer knows a scan job, because it restarted."""
 
 
 class RogUnavailableError(RogError):
@@ -242,6 +253,7 @@ def _request(
     body: bytes = b"",
     headers: dict[str, str] | None = None,
     read_timeout: float,
+    connect_timeout: float | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
     parsed = urllib.parse.urlsplit(url)
     scheme = parsed.scheme
@@ -249,7 +261,7 @@ def _request(
     port = parsed.port or (443 if scheme == "https" else 80)
     base_path = parsed.path.rstrip("/")
     target = f"{base_path}{path}" if path.startswith("/") else f"{base_path}/{path}"
-    connect_timeout = _connect_timeout()
+    connect_timeout = connect_timeout or _connect_timeout()
 
     req_headers: dict[str, str] = {
         "Connection": "keep-alive",
@@ -438,7 +450,62 @@ def _encode_multipart_file(field: str, filename: str, content: bytes, content_ty
     return head + content + tail, f"multipart/form-data; boundary={boundary}"
 
 
-def omr_and_annotate(scan: Path) -> tuple[bytes, dict[str, Any]]:
+def _omr_result(payload: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
+    xml_bytes: bytes = b""
+    if isinstance(payload.get("musicxml_b64"), str) and payload["musicxml_b64"]:
+        try:
+            xml_bytes = base64.b64decode(payload["musicxml_b64"])
+        except ValueError as exc:
+            raise RogError(f"ROG OMR returned invalid base64 MusicXML: {exc}") from exc
+    elif isinstance(payload.get("musicxml"), str):
+        xml_bytes = payload["musicxml"].encode("utf-8")
+
+    if not xml_bytes.strip():
+        raise RogError("ROG OMR returned empty MusicXML.")
+
+    summary_raw = payload.get("summary")
+    summary_dict = dict(summary_raw) if isinstance(summary_raw, dict) else {}
+    return xml_bytes, summary_dict
+
+
+def _wait_for_job(url: str, tok: str, started: bytes, progress: Progress | None) -> tuple[bytes, dict[str, Any]]:
+    """Poll a scan job until it ends. Short drops in the connection don't lose the scan."""
+    try:
+        job_id = str(json.loads(started.decode("utf-8"))["id"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise RogError("ROG OMR did not return a job id.") from exc
+    path = f"/v1/omr/jobs/{urllib.parse.quote(job_id, safe='')}"
+    deadline = time.monotonic() + _env_float("ROG_OMR_MAX_S", DEFAULT_OMR_MAX_S, 0.1)
+    last_seen = time.monotonic()
+    while True:
+        job: dict[str, Any] | None = None
+        try:
+            code, _, raw = _request(url, tok, "GET", path, read_timeout=15.0, connect_timeout=5.0)
+            if code == 200:
+                parsed = json.loads(raw.decode("utf-8"))
+                job = parsed if isinstance(parsed, dict) else None
+            elif code < 500:
+                raise (RogJobLostError if code == 404 else RogError)(f"ROG OMR lost the scan ({_extract_error_detail(code, raw)})")
+        except (RogUnavailableError, ValueError):
+            pass  # asleep, Wi-Fi drop or a cut-off answer: try again
+        now = time.monotonic()
+        if job is not None:
+            last_seen = now
+            state = job.get("status")
+            if state == "done" and isinstance(job.get("result"), dict):
+                return _omr_result(job["result"])
+            if state == "error":
+                raise RogError(f"ROG OMR failed ({job.get('error') or 'unknown error'})")
+            if progress:
+                progress(str(job.get("stage") or "reading"), int(job.get("page") or 0), int(job.get("pages") or 0))
+        elif now - last_seen > JOB_LOST_S:
+            raise RogUnavailableError(f"Lost contact with the ROG AI worker at {url} while it was reading the scan.")
+        if now > deadline:
+            raise RogError("The scan took too long and was given up on.")
+        time.sleep(JOB_POLL_S)
+
+
+def omr_and_annotate(scan: Path, progress: Progress | None = None) -> tuple[bytes, dict[str, Any]]:
     """Send a PNG/JPG/PDF scan to POST {ROG_AI_URL}/v1/omr and return (musicxml_bytes, summary)."""
     url = _base_url()
     if not url:
@@ -455,16 +522,23 @@ def omr_and_annotate(scan: Path) -> tuple[bytes, dict[str, Any]]:
     body, content_type = _encode_multipart_file("file", resolved.name, scan_bytes, mime)
     tok = _token()
 
+    headers = {"Content-Type": content_type}
+    connect = _env_float("ROG_OMR_CONNECT_TIMEOUT_S", DEFAULT_OMR_CONNECT_TIMEOUT_S, 0.05)
+
+    def post(path: str) -> tuple[int, dict[str, str], bytes]:
+        return _request(url, tok, "POST", path, body=body, headers=headers, read_timeout=_omr_timeout(), connect_timeout=connect)
+
     try:
-        code, hdrs, raw = _request(
-            url,
-            tok,
-            "POST",
-            "/v1/omr",
-            body=body,
-            headers={"Content-Type": content_type},
-            read_timeout=_omr_timeout(),
-        )
+        code, hdrs, raw = post("/v1/omr/jobs")
+        if code == 202:
+            try:
+                return _wait_for_job(url, tok, raw, progress)
+            except RogJobLostError:
+                code, hdrs, raw = post("/v1/omr/jobs")  # the worker restarted: send the scan once more
+                if code == 202:
+                    return _wait_for_job(url, tok, raw, progress)
+        if code in (404, 405):  # a worker from before scan jobs
+            code, hdrs, raw = post("/v1/omr")
     except RogUnavailableError as exc:
         _mark_offline(url, tok, str(exc))
         raise
@@ -497,21 +571,7 @@ def omr_and_annotate(scan: Path) -> tuple[bytes, dict[str, Any]]:
     except ValueError as exc:
         raise RogError(f"ROG OMR returned invalid JSON: {exc}") from exc
 
-    xml_bytes: bytes = b""
-    if isinstance(payload.get("musicxml_b64"), str) and payload["musicxml_b64"]:
-        try:
-            xml_bytes = base64.b64decode(payload["musicxml_b64"])
-        except ValueError as exc:
-            raise RogError(f"ROG OMR returned invalid base64 MusicXML: {exc}") from exc
-    elif isinstance(payload.get("musicxml"), str):
-        xml_bytes = payload["musicxml"].encode("utf-8")
-
-    if not xml_bytes.strip():
-        raise RogError("ROG OMR returned empty MusicXML.")
-
-    summary_raw = payload.get("summary")
-    summary_dict = dict(summary_raw) if isinstance(summary_raw, dict) else {}
-    return xml_bytes, summary_dict
+    return _omr_result(payload)
 
 
 def expressive_plan(score_bytes: bytes, fmt: str, transpose: int = 0) -> dict[str, Any] | None:

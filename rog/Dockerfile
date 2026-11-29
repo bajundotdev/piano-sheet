@@ -31,8 +31,10 @@ COPY rog/pyproject.toml /srv/rog/pyproject.toml
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     --mount=type=cache,target=/root/.cache/uv \
     uv venv /opt/venv --python python3.12 \
- && uv pip install --index-url https://download.pytorch.org/whl/cu124 "torch>=2.5" \
  && uv pip install -r /srv/rog/pyproject.toml
+
+# onnxruntime-gpu's CUDA 13 libraries come from pip (homr[cuda]), not from the base image.
+ENV LD_LIBRARY_PATH=/opt/venv/lib/python3.12/site-packages/nvidia/cublas/lib:/opt/venv/lib/python3.12/site-packages/nvidia/cuda_runtime/lib:/opt/venv/lib/python3.12/site-packages/nvidia/cudnn/lib:/opt/venv/lib/python3.12/site-packages/nvidia/cufft/lib:/opt/venv/lib/python3.12/site-packages/nvidia/cuda_nvrtc/lib:/opt/venv/lib/python3.12/site-packages/nvidia/nvjitlink/lib
 
 # Bake homr's ONNX models (segmentation + staff-relations + transformer 617 + RapidOCR) into /opt/venv.
 # Upstream liebharc/homr replaced onnx_checkpoints 566 with 617 (commit 0d47667, same vocabulary)

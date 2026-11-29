@@ -7,15 +7,14 @@ dependencies = [
     "fastapi>=0.162,<1",
     "uvicorn[standard]>=0.54,<1",
     "python-multipart>=0.0.33",
-    "homr[gpu] @ git+https://github.com/bajundotdev/homr@74f2e11",
-    "onnxruntime-gpu>=1.20",
+    # The extra is called "cuda": it brings onnxruntime-gpu with its matching CUDA 13 libraries.
+    "homr[cuda] @ git+https://github.com/bajundotdev/homr@74f2e11",
     "partitura>=1.7",
     "music21>=10.5,<11",
     "numpy>=2.0",
     "opencv-python-headless>=4.10",
     "pillow>=13.0",
     "pypdfium2>=4.30",
-    "torch>=2.5",
 ]
 
 [project.optional-dependencies]
@@ -26,13 +25,3 @@ pianist = [
 
 [tool.uv]
 package = false
-
-[[tool.uv.index]]
-name = "pytorch-cu124"
-url = "https://download.pytorch.org/whl/cu124"
-explicit = true
-
-[tool.uv.sources]
-torch = [
-    { index = "pytorch-cu124", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
-]

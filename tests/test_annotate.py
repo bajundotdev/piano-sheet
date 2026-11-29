@@ -549,7 +549,7 @@ def test_omr_wiring_annotate_toggle_error_safety_and_rog_offload(
     monkeypatch.setattr(omr, "_homr", lambda: None)
     fake_rog = types.SimpleNamespace(
         configured=lambda: True,
-        omr_and_annotate=lambda p: (b"<score-partwise version='4.0'><part id='P1'/></score-partwise>", {"gpu": "RTX"}),
+        omr_and_annotate=lambda p, progress=None: (b"<score-partwise version='4.0'><part id='P1'/></score-partwise>", {"gpu": "RTX"}),
     )
     monkeypatch.setattr(omr, "_rog_client", lambda: fake_rog)
     assert omr.available() is True
@@ -627,3 +627,14 @@ def test_print_new_page_cross_measure_hairpin_and_mid_measure_beat_offset(tmp_pa
     converter.parseFile(xml_path, forceSource=True)
     assert engrave.engrave(xml_path)["durationMs"] > 0
 
+
+def test_enrich_skips_the_slow_work_when_there_is_nowhere_to_place_annotations(monkeypatch, tmp_path):
+    xml = tmp_path / "merged.musicxml"
+    xml.write_text(
+        '<score-partwise><part id="P1"><measure number="1"><note><pitch><step>C</step><octave>4</octave></pitch>'
+        "<duration>4</duration></note></measure></part></score-partwise>"
+    )
+    monkeypatch.setattr(annotate, "_load_scan_pages", lambda _p: [object()] * 10)
+    monkeypatch.setattr(annotate, "detect_page_annotations", lambda *_a, **_k: pytest.fail("OCR ran for nothing"))
+    out = annotate.enrich_scan_musicxml(tmp_path / "scan.pdf", xml)
+    assert (out["pages"], out["anchors"], out["added"]) == (10, 0, 0)

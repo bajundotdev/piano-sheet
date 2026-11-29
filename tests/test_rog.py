@@ -400,6 +400,7 @@ def test_rog_server_health_and_bearer_auth(monkeypatch: pytest.MonkeyPatch):
         },
     )
     monkeypatch.setattr(rog_server, "_homr_executable", lambda: "/opt/venv/bin/homr")
+    monkeypatch.setattr(rog_server, "_omr_uses_gpu", lambda: True)
 
     with TestClient(rog_server.app) as c:
         r = c.get("/health")
@@ -437,7 +438,7 @@ def test_rog_server_omr_endpoint_with_ollama_vlm_grounding_and_piano_normalizati
         },
     )
 
-    def fake_run_homr(scan_path: Path) -> Path:
+    def fake_run_homr(scan_path: Path, progress=None) -> Path:
         out = scan_path.with_suffix(".musicxml")
         out.write_text(SAMPLE_XML, encoding="utf-8")
         return out
@@ -556,8 +557,8 @@ def test_mac_and_rog_compose_dockerfile_and_env_contracts():
     assert "WITH_OMR=0" in env_example
 
     rog_pyproject = (root / "rog" / "pyproject.toml").read_text(encoding="utf-8")
-    assert "homr[gpu] @ git+https://github.com/bajundotdev/homr@74f2e11" in rog_pyproject
-    assert "onnxruntime-gpu" in rog_pyproject
+    assert "homr[cuda] @ git+https://github.com/bajundotdev/homr@74f2e11" in rog_pyproject
+    assert "torch" not in rog_pyproject, "torch pulls in CUDA 12 libraries that break onnxruntime's CUDA 13 ones"
     assert "partitura" in rog_pyproject
 
     rog_dockerfile = (root / "rog" / "Dockerfile").read_text(encoding="utf-8")
@@ -576,3 +577,151 @@ def test_mac_and_rog_compose_dockerfile_and_env_contracts():
     assert deploy_sh.stat().st_mode & 0o111, "rog/deploy.sh must be executable"
     assert 'ROG_HOST="${ROG_HOST:-rog-ai}"' in deploy_sh.read_text(encoding="utf-8")
 
+
+# ---------- scan jobs ----------
+
+
+class _Jobs:
+    """Stands in for rog_client._request: a worker that answers a fixed list of job states."""
+
+    def __init__(self, *states):
+        self.states = list(states)
+        self.calls: list[tuple[str, str]] = []
+
+    def __call__(self, url, tok, method, path, **_kw):
+        self.calls.append((method, path))
+        if method == "POST":
+            return 202, {"content-type": "application/json"}, b'{"id": "abc", "status": "queued"}'
+        state = self.states.pop(0)
+        if isinstance(state, Exception):
+            raise state
+        code, body = state if isinstance(state, tuple) else (200, state)
+        return code, {"content-type": "application/json"}, json.dumps(body).encode()
+
+
+@pytest.fixture
+def scan(monkeypatch, tmp_path):
+    monkeypatch.setenv("ROG_AI_URL", "http://rog-ai:8090")
+    monkeypatch.setattr(rog_client, "JOB_POLL_S", 0.0)
+    p = tmp_path / "page.pdf"
+    p.write_bytes(b"%PDF")
+    return p
+
+
+DONE = {"status": "done", "result": {"musicxml": "<score/>", "summary": {"pages": 10}}}
+
+
+def test_client_polls_a_job_and_survives_a_dropped_connection(monkeypatch, scan):
+    jobs = _Jobs(
+        {"status": "running", "stage": "reading", "page": 3, "pages": 10},
+        rog_client.RogUnavailableError("Wi-Fi drop"),
+        {"status": "running", "stage": "annotating"},
+        DONE,
+    )
+    monkeypatch.setattr(rog_client, "_request", jobs)
+    seen = []
+    xml, summary = rog_client.omr_and_annotate(scan, lambda *a: seen.append(a))
+    assert (xml, summary) == (b"<score/>", {"pages": 10})
+    assert seen == [("reading", 3, 10), ("annotating", 0, 0)]
+    assert [m for m, _ in jobs.calls] == ["POST", "GET", "GET", "GET", "GET"]
+
+
+@pytest.mark.parametrize(
+    ("state", "match"),
+    [
+        ({"status": "error", "error": "homr took longer than 660s"}, "took longer"),
+        ((404, {"detail": "Unknown scan job"}), "Unknown scan job"),
+    ],
+)
+def test_client_reports_a_failed_or_lost_job(monkeypatch, scan, state, match):
+    monkeypatch.setattr(rog_client, "_request", _Jobs(state, state))
+    with pytest.raises(rog_client.RogError, match=match):
+        rog_client.omr_and_annotate(scan)
+
+
+def test_client_gives_up_when_the_worker_stays_away(monkeypatch, scan):
+    monkeypatch.setattr(rog_client, "JOB_LOST_S", 0.0)
+    monkeypatch.setattr(rog_client, "_request", _Jobs(rog_client.RogUnavailableError("gone")))
+    with pytest.raises(rog_client.RogUnavailableError, match="Lost contact"):
+        rog_client.omr_and_annotate(scan)
+
+
+def _await_job(c, job_id):
+    for _ in range(200):
+        job = c.get(f"/v1/omr/jobs/{job_id}").json()
+        if job["status"] in ("done", "error"):
+            return job
+        time.sleep(0.02)
+    raise AssertionError("job never ended")
+
+
+def _fake_homr(tmp_path, body: str) -> str:
+    exe = tmp_path / "homr"
+    exe.write_text(f"#!/bin/sh\n{body}\n")
+    exe.chmod(0o755)
+    return str(exe)
+
+
+def test_server_job_runs_homr_and_returns_the_score(monkeypatch, tmp_path):
+    (tmp_path / "out.xml").write_text(SAMPLE_XML)
+    exe = _fake_homr(tmp_path, f'echo "Processing source.png" >&2; cp {tmp_path}/out.xml "$(dirname "$1")/source.musicxml"')
+    monkeypatch.setattr(rog_server, "_homr_executable", lambda: exe)
+    monkeypatch.setattr(rog_server, "_enrich_scan_annotations", lambda *_: {"pages": 1})
+    with TestClient(rog_server.app) as c:
+        r = c.post("/v1/omr/jobs", files={"file": ("page.png", b"png", "image/png")})
+        assert r.status_code == 202
+        job = _await_job(c, r.json()["id"])
+        assert job["status"] == "done", job
+        assert (job["page"], job["pages"]) == (0, 0) and job["stage"] == "annotating"
+        assert "<score-partwise" in job["result"]["musicxml"]
+        assert c.get("/v1/omr/jobs/nope").status_code == 404
+
+
+def test_server_job_reports_homr_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(rog_server, "_homr_executable", lambda: _fake_homr(tmp_path, "echo No staffs found; exit 1"))
+    with TestClient(rog_server.app) as c:
+        job = _await_job(c, c.post("/v1/omr/jobs", files={"file": ("p.png", b"png", "image/png")}).json()["id"])
+    assert job["status"] == "error" and job["code"] == 422 and "No staffs found" in job["error"]
+
+
+def test_server_timeout_also_ends_what_homr_started(monkeypatch, tmp_path):
+    monkeypatch.setenv("OMR_TIMEOUT_S", "1")
+    # The background child keeps homr's output open; killing only homr would leave the read hanging.
+    monkeypatch.setattr(rog_server, "_homr_executable", lambda: _fake_homr(tmp_path, "sleep 30 & sleep 30"))
+    started = time.monotonic()
+    with pytest.raises(rog_server.HTTPException) as e:
+        rog_server._run_homr(tmp_path / "source.png")
+    assert e.value.status_code == 504 and time.monotonic() - started < 10
+
+
+def test_time_limit_grows_with_the_pages(monkeypatch):
+    monkeypatch.delenv("OMR_TIMEOUT_S", raising=False)
+    assert rog_server._omr_timeout_s(1) == 120
+    assert rog_server._omr_timeout_s(10) == 660
+
+
+def test_server_rejoins_a_scan_that_is_sent_again(monkeypatch):
+    release = threading.Event()
+
+    def read(stem, ext, data, progress=None):
+        assert release.wait(10)
+        return {"musicxml": stem}
+
+    monkeypatch.setattr(rog_server, "_read_scan", read)
+    with TestClient(rog_server.app) as c:
+        send = lambda data: c.post("/v1/omr/jobs", files={"file": ("p.png", data, "image/png")}).json()["id"]  # noqa: E731
+        first = send(b"same")
+        assert send(b"same") == first
+        other = send(b"different")
+        assert other != first
+        release.set()
+        assert _await_job(c, first)["status"] == "done" and _await_job(c, other)["status"] == "done"
+        assert "digest" not in c.get(f"/v1/omr/jobs/{first}").json()
+        assert send(b"same") != first, "a finished scan can be read again"
+
+
+def test_client_sends_the_scan_again_when_the_worker_restarted(monkeypatch, scan):
+    jobs = _Jobs((404, {"detail": "Unknown scan job"}), DONE)
+    monkeypatch.setattr(rog_client, "_request", jobs)
+    assert rog_client.omr_and_annotate(scan)[0] == b"<score/>"
+    assert [m for m, _ in jobs.calls] == ["POST", "GET", "POST", "GET"]

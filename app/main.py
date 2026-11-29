@@ -1,17 +1,19 @@
 """HTTP API + static UI."""
 
 import json
+import logging
 import re
 import shutil
 import threading
+import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi import Path as Path_
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -20,6 +22,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import abc, analysis, engrave, omr, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
+
+log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
 
 NOTES_DIR = SCORES_DIR.parent / "notes"
 
@@ -107,7 +111,14 @@ def _clear_cache(d: Path) -> None:
         f.unlink(missing_ok=True)
 
 
-def _create(name: str, ext: str, data: bytes, origin: str) -> dict[str, Any]:
+def _create(
+    name: str,
+    ext: str,
+    data: bytes,
+    origin: str,
+    progress: Callable[[str, int, int], None] | None = None,
+    upload_key: str | None = None,
+) -> dict[str, Any]:
     score_id = uuid.uuid4().hex
     d = SCORES_DIR / score_id
     d.mkdir(parents=True)
@@ -120,10 +131,13 @@ def _create(name: str, ext: str, data: bytes, origin: str) -> dict[str, Any]:
         "origin": origin,
         "source": src.name,
     }
+    if upload_key:
+        meta["uploadKey"] = upload_key
     if ext in SCAN_EXT:
         try:
-            xml = omr.scan_to_musicxml(src)
+            xml = omr.scan_to_musicxml(src, progress)
         except omr.OmrError as exc:
+            log.warning("Scan %s%s (%d bytes) could not be read: %s", name, ext, len(data), exc)
             shutil.rmtree(d, ignore_errors=True)
             raise HTTPException(422, str(exc)) from exc
         meta.update(format="musicxml", origin="omr", source=xml.name, scan=src.name)
@@ -200,6 +214,11 @@ def open_sample(file: str) -> dict[str, Any]:
 
 @app.post("/api/scores/upload")
 def upload(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+    name, ext, data = _receive(file)
+    return _create(name, ext, data, "upload")
+
+
+def _receive(file: UploadFile) -> tuple[str, str, bytes]:
     try:
         name, ext = _safe_name(file.filename)
         if ext not in NOTATION_EXT and ext not in SCAN_EXT:
@@ -217,9 +236,126 @@ def upload(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
             chunks.append(chunk)
         if total == 0:
             raise HTTPException(422, "Uploaded file is empty.")
-        return _create(name, ext, b"".join(chunks), "upload")
+        return name, ext, b"".join(chunks)
     finally:
         file.file.close()
+
+
+# Reading a scan takes minutes, so it runs in the background. The page lists these jobs to show progress, which
+# is why a refresh or another tab doesn't disturb a scan. Finished ones stay until opened or dismissed.
+SCAN_TTL_S = 24 * 3600.0
+_scans: dict[str, dict[str, Any]] = {}
+_scans_lock = threading.Lock()
+
+
+def _scan_percent(stage: str, page: int, pages: int) -> float:
+    """Overall progress: the browser's upload is the first 10 %, reading the pages 15 to 90 %."""
+    if stage == "reading":
+        return 15 + 75 * (max(page, 1) - 0.5) / max(pages, 1)
+    return {"sending": 10.0, "queued": 12.0, "starting": 15.0, "annotating": 92.0}.get(stage, 10.0)
+
+
+def _public_scan(scan: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in scan.items() if k != "updated"}
+
+
+def _run_scan(scan_id: str, name: str, ext: str, data: bytes, key: str) -> None:
+    def update(**kw: Any) -> None:
+        with _scans_lock:
+            if scan_id in _scans:
+                _scans[scan_id].update(kw, updated=time.monotonic())
+
+    def progress(stage: str, page: int, pages: int) -> None:
+        with _scans_lock:
+            before = _scans[scan_id]["percent"] if scan_id in _scans else 0.0
+        update(stage=stage, page=page, pages=pages, percent=round(max(before, _scan_percent(stage, page, pages)), 1))
+
+    started = time.monotonic()
+    try:
+        meta = _create(name, ext, data, "upload", progress, upload_key=key)
+        log.info("Scan %s%s read in %.0f s", name, ext, time.monotonic() - started)
+        update(status="done", percent=100.0, score=meta)
+    except HTTPException as exc:
+        update(status="error", error=str(exc.detail))
+    except Exception:
+        log.exception("Scan %s%s failed", name, ext)
+        update(status="error", error="Reading this scan failed unexpectedly. The app's log has the details.")
+
+
+def _scored_upload(key: str) -> dict[str, Any] | None:
+    """The score an upload already became, e.g. before the app restarted."""
+    for meta_file in SCORES_DIR.glob("*/meta.json"):
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if meta.get("uploadKey") == key:
+            return meta
+    return None
+
+
+@app.post("/api/scans", status_code=202)
+def start_scan(
+    file: Annotated[UploadFile, File()],
+    x_upload_key: Annotated[str | None, Header(pattern=r"^[0-9a-f]{32}$")] = None,
+) -> dict[str, Any]:
+    """Start reading a PNG, JPG or PDF. Sending the same X-Upload-Key again returns the scan already started."""
+    name, ext, data = _receive(file)
+    if ext not in SCAN_EXT:
+        raise HTTPException(415, "Only PNG, JPG and PDF files are scans.")
+    key = x_upload_key or uuid.uuid4().hex
+    scored = _scored_upload(key) if x_upload_key else None
+    scan_id = uuid.uuid4().hex
+    now = time.monotonic()
+    with _scans_lock:
+        for old in [k for k, v in _scans.items() if v["status"] != "running" and now - v["updated"] > SCAN_TTL_S]:
+            del _scans[old]
+        known = next((v for v in _scans.values() if v["key"] == key), None)
+        if known is not None:
+            return _public_scan(known)
+        scan = _scans[scan_id] = {
+            "id": scan_id,
+            "key": key,
+            "name": f"{name}{ext}",
+            "status": "done" if scored else "running",
+            "stage": "sending",
+            "page": 0,
+            "pages": 0,
+            "percent": 100.0 if scored else _scan_percent("sending", 0, 0),
+            "updated": now,
+        }
+        if scored:
+            scan["score"] = scored
+        answer = _public_scan(scan)
+    if not scored:
+        args = (scan_id, name, ext, data, key)
+        threading.Thread(target=_run_scan, args=args, daemon=True, name=f"scan-{scan_id[:8]}").start()
+    return answer
+
+
+@app.get("/api/scans")
+def list_scans() -> list[dict[str, Any]]:
+    with _scans_lock:
+        return [_public_scan(v) for v in _scans.values()]
+
+
+@app.get("/api/scans/{scan_id}")
+def get_scan(scan_id: str) -> dict[str, Any]:
+    with _scans_lock:
+        scan = _scans.get(scan_id)
+        if scan is None:
+            raise HTTPException(404, "Unknown scan. The app may have restarted; open the file again.")
+        return _public_scan(scan)
+
+
+@app.delete("/api/scans/{scan_id}", status_code=204)
+def dismiss_scan(scan_id: str) -> None:
+    """Take a finished scan off the list. Its score is kept."""
+    with _scans_lock:
+        scan = _scans.get(scan_id)
+        if scan is not None and scan["status"] == "running":
+            raise HTTPException(409, "This scan is still being read.")
+        _scans.pop(scan_id, None)
 
 
 class TextScore(BaseModel):

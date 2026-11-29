@@ -172,3 +172,9 @@
 @media (max-width: 767px) {
   .keys:not(.labels-all) .w:not([data-c]) span { display: none; }
 }
+
+/* ---------- scan progress ---------- */
+.scan-bar { height: 6px; overflow: hidden; border-radius: 999px; background: var(--color-accent-soft); }
+.scan-fill { height: 100%; border-radius: inherit; background: var(--color-accent); transition: width .6s linear; }
+.scan-fill.done { background: var(--color-ok); }
+@media (prefers-reduced-motion: reduce) { .scan-fill { transition: none; } }
