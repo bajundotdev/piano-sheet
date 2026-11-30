@@ -165,6 +165,17 @@ def _extract_pitches(tk: verovio.toolkit, timemap: list[dict]) -> dict[str, int]
     return pitches
 
 
+# How the music is broken into lines and pages
+LAYOUTS: dict[str, dict] = {
+    # One page, as high as it needs to be
+    "tall": {"pageHeight": 60000, "adjustPageHeight": True, "breaks": "auto", "header": "auto"},
+    # A4 in tenths of a millimetre, with staves 5.6 mm high
+    "page": {"pageWidth": 2100, "pageHeight": 2970, "unit": 7, "breaks": "auto", "header": "auto"},
+    # One line without end; a heading would be in the middle of it
+    "wide": {"pageWidth": 60000, "pageHeight": 60000, "adjustPageWidth": True, "adjustPageHeight": True, "breaks": "none", "header": "none"},
+}
+
+
 def engrave(
     path: Path,
     *,
@@ -173,20 +184,18 @@ def engrave(
     scale: int = 40,
     clefs: dict[int, str] | None = None,
     expressive: bool = True,
+    layout: str = "tall",
 ) -> dict:
     """Render every page to SVG plus the timemap, note pitches, and which staff each note sits on."""
     tk = _prepared(
         path,
         {
             "pageWidth": max(600, min(page_width, 60000)),
-            "pageHeight": 60000,
-            "adjustPageHeight": True,
-            "breaks": "auto",
             "scale": max(15, min(scale, 120)),
             "svgViewBox": True,
             "svgHtml5": True,
             "footer": "none",
-            "header": "auto",
+            **LAYOUTS[layout],
         },
         transpose,
         clefs,

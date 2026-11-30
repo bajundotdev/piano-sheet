@@ -5,6 +5,7 @@
 import { api, postJson } from "../services/api";
 import { el, h, setStatus } from "../core/dom";
 import { register } from "../core/commands";
+import { scoreOnly } from "../core/layout";
 import { icon } from "../core/icons";
 import { route } from "../core/router";
 import { hidePrint, printWanted, showPrint, togglePrint } from "./printed";
@@ -77,6 +78,7 @@ export function leaveEdit(): void {
 
 async function start(): Promise<void> {
   if (on || !state.id || !editable(state.meta)) return;
+  scoreOnly.set(false); // its tools are around the score
   el.audio.pause();
   try {
     const s = await api<EditState>(`/api/scores/${state.id}/edit`, { method: "POST" });
@@ -268,9 +270,11 @@ function showSelection(): void {
       : `Bar ${bar ?? ""} adds up.`;
   showPrint(node ? { bar: i, staff: staffNumber(node), name: bar === undefined ? "" : String(bar) } : null);
   if (measure) {
-    const r = measure.getBoundingClientRect();
+    const box = node!.getBoundingClientRect();
     const d = el.desk.getBoundingClientRect();
-    if (r.bottom < d.top + 20 || r.top > d.bottom - 20) measure.scrollIntoView({ block: "center" });
+    const down = box.top < d.top + 8 || box.bottom > d.bottom - 8;
+    const along = box.left < d.left + 8 || box.right > d.right - 8;
+    if (down || along) node!.scrollIntoView({ block: down ? "center" : "nearest", inline: along ? "center" : "nearest" });
   }
 }
 

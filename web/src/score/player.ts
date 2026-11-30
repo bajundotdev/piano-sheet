@@ -346,8 +346,9 @@ function follow(node: Element): void {
   if (!el.follow.checked || el.audio.paused) return;
   const r = node.getBoundingClientRect();
   const d = el.desk.getBoundingClientRect();
-  if (r.top < d.top + 24 || r.bottom > d.bottom - 24) {
-    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.desk.scrollBy({ top: r.top - d.top - 64, behavior: reduce ? "auto" : "smooth" });
-  }
+  const down = r.top < d.top + 24 || r.bottom > d.bottom - 24;
+  const along = r.left < d.left || r.right > d.right - 24;
+  if (!down && !along) return;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.desk.scrollBy({ top: down ? r.top - d.top - 64 : 0, left: along ? r.left - d.left - 64 : 0, behavior: reduce ? "auto" : "smooth" });
 }

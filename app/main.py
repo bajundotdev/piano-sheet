@@ -742,6 +742,7 @@ def render(
     scale: Annotated[int, Query(ge=15, le=120)] = 40,
     clefs: Annotated[str, Query(max_length=400, description="per staff, e.g. 2:alto,3:tenor")] = "",
     expressive: bool = True,
+    layout: Literal["tall", "page", "wide"] = "tall",
 ) -> dict[str, Any]:
     d = _score_dir(score_id)
     try:
@@ -752,6 +753,7 @@ def render(
             scale=scale,
             clefs=_parse_clefs(clefs),
             expressive=expressive,
+            layout=layout,
         )
     except engrave.EngraveError as exc:
         raise HTTPException(422, str(exc)) from exc

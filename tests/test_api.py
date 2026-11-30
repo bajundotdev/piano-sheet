@@ -1,6 +1,7 @@
 """HTTP API, end to end through FastAPI's TestClient."""
 
 import io
+import re
 
 import mido
 import pytest
@@ -287,6 +288,27 @@ def test_midi_download(client, satb_id):
     assert r.headers["content-type"] == "audio/midi"
     assert 'filename="Chorale.mid"' in r.headers["content-disposition"]
     assert len(midi_of(r).tracks) == 5
+
+
+def _view_box(page):
+    return [float(x) for x in re.search(r'viewBox="([^"]+)"', page).group(1).split()][2:]
+
+
+def test_layouts(client):
+    tune = "X:1\nT:Long\nM:4/4\nL:1/8\nK:C\n" + "CDEF GABc|" * 160 + "\n"
+    sid = client.post("/api/scores/text", json={"text": tune, "format": "abc", "name": "Long"}).json()["id"]
+    drawn = {x: client.get(f"/api/scores/{sid}/render", params={"layout": x, "width": 2100}).json() for x in ("tall", "page", "wide")}
+    for r in drawn.values():  # the same music, at the same times
+        assert sum(len(set(re.findall(r'data-id="([^"]+)" data-class="measure"', p))) for p in r["pages"]) == 160
+        assert [e["tstamp"] for e in r["timemap"]] == [e["tstamp"] for e in drawn["tall"]["timemap"]]
+    assert len(drawn["page"]["pages"]) > 1 and len(drawn["wide"]["pages"]) == 1
+    for page in drawn["page"]["pages"]:
+        width, height = _view_box(page)
+        assert height / width == pytest.approx(297 / 210, rel=0.005), "A4"
+    width, height = _view_box(drawn["wide"]["pages"][0])
+    assert width > 40 * height
+    assert "Long" in drawn["page"]["pages"][0] and "Long" not in drawn["wide"]["pages"][0]
+    assert client.get(f"/api/scores/{sid}/render", params={"layout": "round"}).status_code == 422
 
 
 def test_thumbnail_is_the_first_page_and_follows_edits(client, satb_id):

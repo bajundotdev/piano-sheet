@@ -16,6 +16,9 @@ for (const m of [phone, tablet]) m.addEventListener("change", () => width.set(no
 export const railOpen = signal(false);
 export const inspectorOpen = signal(false);
 
+/** Nothing but the score. */
+export const scoreOnly = signal(false);
+
 const fresh = (w: Width): void => {
   railOpen.set(w === "wide" && store.get("rail") !== "0");
   inspectorOpen.set(w === "wide" && store.get("sidebar") !== "0");

@@ -67,6 +67,10 @@ export const el = {
   tabs: byId<HTMLDivElement>("tabs"),
   tabAbc: byId<HTMLButtonElement>("tab-abc"),
 
+  paperSpace: byId<HTMLDivElement>("paper-space"),
+  onlyBtn: byId<HTMLButtonElement>("only-btn"),
+  onlyPlay: byId<HTMLButtonElement>("only-play"),
+  menuOnly: byId<HTMLButtonElement>("menu-only"),
   desk: byId<HTMLElement>("desk"),
   score: byId<HTMLDivElement>("score"),
   zoomIn: byId<HTMLButtonElement>("zoom-in"),

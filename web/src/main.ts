@@ -4,7 +4,7 @@ import "./styles/index.css";
 
 import { initShortcuts, register } from "./core/commands";
 import { el, setStatus, statusIs } from "./core/dom";
-import { inspectorOpen, setInspector } from "./core/layout";
+import { inspectorOpen, scoreOnly, setInspector } from "./core/layout";
 import { initMenus } from "./core/menus";
 import { go, initRouter, route } from "./core/router";
 import { audibleStaff, state } from "./core/state";
@@ -13,6 +13,7 @@ import { showChecks } from "./score/check";
 import { editPitch, editRedrawn, initEdit, leaveEdit } from "./score/edit";
 import { buildKeyboard, drawFalling, invalidatePalette } from "./score/keyboard";
 import { initKeySize } from "./score/keysize";
+import { setLayout } from "./score/layouts";
 import { initPlayer, pause, seekBy, seekTo, setAudio, showMeasure, togglePlay } from "./score/player";
 import { initPrinted } from "./score/printed";
 import { debounce, drawn, hear, initParts, loadInfo, loadScore, render, setExpressive, setTranspose, setZoom } from "./score/score";
@@ -27,7 +28,7 @@ import { showHelp } from "./views/help";
 import { initHome } from "./views/home";
 import { initProjects, searchProjects } from "./views/projects";
 import { initRail } from "./views/rail";
-import { initScoreShell, showTab, toggleFullScreen } from "./views/score-shell";
+import { initScoreShell, showTab, toggleFullScreen, toggleOnly } from "./views/score-shell";
 import { initTheme, themeChanged } from "./views/theme";
 
 const onScore = (): boolean => route.get().screen === "score" && state.id !== null;
@@ -133,6 +134,11 @@ function initCommands(): void {
     { id: "zoom-out", title: "Smaller notes", keys: ["-"], group: "Score", when: onScore, run: () => setZoom(state.zoom - 6) },
     { id: "inspector", title: "Parts, practice and audio", keys: ["\\"], group: "Score", when: onScore, run: () => setInspector(!inspectorOpen.get()) },
     { id: "keys", title: "Piano roll and keys", keys: ["k"], group: "Score", when: onScore, run: () => el.keysBtn.click() },
+    { id: "only", title: "Score only", keys: ["o"], group: "Score", when: onScore, run: toggleOnly },
+    { id: "everything", title: "Show everything again", keys: ["Escape"], group: "Score", when: () => scoreOnly.get(), run: () => scoreOnly.set(false) },
+    { id: "layout-page", title: "A4 pages", keys: ["shift+a"], hint: "Shift A", group: "Score", when: onScore, run: () => setLayout("page") },
+    { id: "layout-wide", title: "One line, without end", keys: ["shift+w"], hint: "Shift W", group: "Score", when: onScore, run: () => setLayout("wide") },
+    { id: "layout-tall", title: "One page, without end", keys: ["shift+h"], hint: "Shift H", group: "Score", when: onScore, run: () => setLayout("tall") },
     { id: "full", title: "Full screen", keys: ["f"], group: "Score", when: onScore, run: toggleFullScreen },
     { id: "search", title: "Search projects", keys: ["/"], group: "Everywhere", run: searchProjects },
     { id: "help", title: "Shortcuts", keys: ["?"], group: "Everywhere", run: showHelp },

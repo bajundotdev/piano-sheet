@@ -57,6 +57,10 @@
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
       <symbol id="i-sort" viewBox="0 0 24 24"><path d="M8 5v14m0 0-3.5-3.5M8 19l3.5-3.5M16 19V5m0 0-3.5 3.5M16 5l3.5 3.5"/></symbol>
       <symbol id="i-span" viewBox="0 0 24 24"><path d="M5 5v14M19 5v14M9 12h6"/></symbol>
+      <symbol id="i-page" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol>
+      <symbol id="i-wide" viewBox="0 0 24 24"><path d="M4 8h16M4 12h16M17 9l3 3-3 3M4 16h9"/></symbol>
+      <symbol id="i-tall" viewBox="0 0 24 24"><path d="M8 4v13M12 4v16M9 17l3 3 3-3M16 4v13"/></symbol>
+      <symbol id="i-only" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     </defs>
   </svg>
@@ -209,15 +213,22 @@
         <!-- Correcting notes on the sheet -->
         <aside id="edit-bar" class="palette" role="toolbar" aria-label="Correct the selected note" hidden></aside>
         <main id="desk" class="desk" aria-label="Sheet">
-          <div class="paper-space">
+          <div class="paper-space" id="paper-space">
             <div id="score" class="paper"></div>
           </div>
         </main>
         <div class="viewbar" role="group" aria-label="Sheet size">
           <p id="edit-note" class="edit-note" role="status" hidden></p>
+          <button type="button" class="ghost-btn" id="only-play" aria-label="Play" title="Play (Space)"><svg viewBox="0 0 24 24" class="icon solid" aria-hidden="true"><path class="i-play" d="M8 5.5v13l10.5-6.5z"/><path class="i-pause hidden" d="M7 5h3.5v14H7zm6.5 0H17v14h-3.500z"/></svg></button>
+          <div class="segmented sheet-layouts in-bar" role="group" aria-label="Page layout">
+            <button type="button" class="segment" data-sheet="page" title="A4 pages" aria-label="A4 pages"><svg class="icon" aria-hidden="true"><use href="#i-page"/></svg></button>
+            <button type="button" class="segment" data-sheet="wide" title="One line, without end" aria-label="One line, without end"><svg class="icon" aria-hidden="true"><use href="#i-wide"/></svg></button>
+            <button type="button" class="segment" data-sheet="tall" title="One page, without end" aria-label="One page, without end"><svg class="icon" aria-hidden="true"><use href="#i-tall"/></svg></button>
+          </div>
           <button type="button" class="ghost-btn" id="zoom-out" aria-label="Zoom out" title="Zoom out (−)"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
           <output id="zoom-val" class="zoom-val">100%</output>
           <button type="button" class="ghost-btn" id="zoom-in" aria-label="Zoom in" title="Zoom in (+)"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+          <button type="button" class="ghost-btn" id="only-btn" aria-pressed="false" aria-label="Score only" title="Score only (O)"><svg class="icon" aria-hidden="true"><use href="#i-only"/></svg></button>
           <button type="button" class="ghost-btn" id="full-btn" aria-label="Full screen" title="Full screen (F)"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
         </div>
 
@@ -369,6 +380,14 @@
 
   <div id="menu-view" popover class="menu">
     <p class="menu-label">Sheet</p>
+    <div class="menu-item justify-between">Layout
+      <div class="segmented sheet-layouts " role="group" aria-label="Page layout">
+            <button type="button" class="segment" data-sheet="page" title="A4 pages" aria-label="A4 pages"><svg class="icon" aria-hidden="true"><use href="#i-page"/></svg></button>
+            <button type="button" class="segment" data-sheet="wide" title="One line, without end" aria-label="One line, without end"><svg class="icon" aria-hidden="true"><use href="#i-wide"/></svg></button>
+            <button type="button" class="segment" data-sheet="tall" title="One page, without end" aria-label="One page, without end"><svg class="icon" aria-hidden="true"><use href="#i-tall"/></svg></button>
+          </div>
+    </div>
+    <button type="button" class="menu-item" id="menu-only"><svg class="icon" aria-hidden="true"><use href="#i-only"/></svg>Score only</button>
     <label class="menu-item justify-between">Follow playback <input type="checkbox" class="switch" id="follow" checked></label>
     <label class="menu-item justify-between">Highlight the current bar <input type="checkbox" class="switch" id="band" checked></label>
     <label class="menu-item justify-between">Zoom <input type="range" id="zoom" min="24" max="80" step="2" value="40" class="w-32 accent-accent" aria-label="Zoom"></label>

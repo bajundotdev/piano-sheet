@@ -15,6 +15,7 @@ import { pause, pianoSourceText, seekTo, setAudio, showMeasure, showNowPlaying, 
 import {
   assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, levelOf, mixParams, state, switchedOn,
 } from "../core/state";
+import { current, layout } from "./layouts";
 import { setTarget } from "./tuner";
 import type { Rendered, ScoreInfo, ScoreMeta, TimemapEntry } from "../services/types";
 
@@ -195,8 +196,8 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
   if (!containerWidth) return; // not on screen; it is drawn when it is shown again
   lastRenderWidth = containerWidth;
   pendingResizeRender = false;
-  const { paddingLeft, paddingRight } = getComputedStyle(el.score);
-  const width = Math.max(280, containerWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
+  const name = layout.get();
+  const asked = current().request(available(), state.zoom);
   const clefs = Object.entries(state.clefs).map(([n, c]) => `${n}:${c}`).join(",");
   const prevTimemap = state.timemap;
   try {
@@ -204,8 +205,8 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
       state.id,
       {
         transpose: state.transpose,
-        width: Math.round((width * 100) / state.zoom),
-        scale: state.zoom,
+        ...asked,
+        layout: name,
         clefs,
         // While correcting, the plain timing is enough and much quicker
         expressive: state.expressive && !state.audioStale,
@@ -218,9 +219,10 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
     const wasPlaying = prevPending ? prevPending.wasPlaying : keepPosition && !el.audio.paused;
     const resumeAt = keepPosition ? mapTimemapMs(prevTimemap, r.timemap, rawSec * 1000) / 1000 : 0;
     const scoreTitle = state.info?.title || state.meta?.name || "Engraved score";
+    el.score.dataset.layout = name;
     el.score.replaceChildren(
       ...r.pages.map((svg, i) => {
-        const page = h("div", { class: `page${i ? " mt-4 border-t border-dashed border-[#ddd] pt-4" : ""}` });
+        const page = h("div", { class: "page" });
         page.innerHTML = svg; // Verovio's own SVG output for the user's own score (localhost tool)
         const svgEl = page.querySelector("svg");
         if (svgEl) {
@@ -230,6 +232,7 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
         return page;
       }),
     );
+    fitPages();
     indexScore(r);
     refreshLoop();
     showChecks(seekTo);
@@ -248,6 +251,51 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
     if (e instanceof DOMException && e.name === "AbortError") return;
     if (seq === state.renderSeq) setStatus(e instanceof Error ? e.message : String(e), "error");
   }
+}
+
+// ---------- the size of the pages ----------
+
+/** The width there is for music. */
+function available(): number {
+  const { paddingLeft, paddingRight } = getComputedStyle(el.score);
+  const room = layout.get() === "tall" ? el.score.clientWidth : el.desk.clientWidth - 2 * parseFloat(getComputedStyle(el.paperSpace).paddingLeft);
+  return room - (layout.get() === "tall" ? parseFloat(paddingLeft) + parseFloat(paddingRight) : 0);
+}
+
+function fitPages(): void {
+  const l = current();
+  const room = available();
+  for (const page of el.score.querySelectorAll<HTMLElement>(".page")) {
+    const drawn = page.querySelector("svg")?.viewBox.baseVal.width ?? 0;
+    page.style.width = l.reflows ? "" : `${l.pageWidth(drawn, room, state.zoom)}px`;
+  }
+}
+
+/** The pages have another size: what lies on them follows. */
+function refit(): void {
+  const before = el.score.scrollWidth || 1;
+  const [x, y] = [el.desk.scrollLeft + el.desk.clientWidth / 2, el.desk.scrollTop + el.desk.clientHeight / 2];
+  fitPages();
+  const by = el.score.scrollWidth / before;
+  el.desk.scrollTo(x * by - el.desk.clientWidth / 2, y * by - el.desk.clientHeight / 2);
+  refreshLoop();
+  showChecks(seekTo);
+  showMeasure(state.currentMeasure);
+  drawn.emit();
+}
+
+/** Bring the bar at the playhead into view. */
+function showPlace(): void {
+  const node = state.currentMeasure ? state.nodes.get(state.currentMeasure) : undefined;
+  if (node && el.audio.currentTime > 0) node.scrollIntoView({ block: "center", inline: "center" });
+  else el.desk.scrollTo(0, 0);
+}
+
+async function relayout(): Promise<void> {
+  if (!state.id) return;
+  await render({ reloadAudio: false, keepPosition: true });
+  showPlace();
+  drawn.emit(); // a chosen note is brought into view instead
 }
 
 export function setExpressive(on: boolean): void {
@@ -486,11 +534,20 @@ export function initParts(): void {
     else pendingResizeRender = true;
   }, 220);
   new ResizeObserver(() => {
-    if (!state.id) return;
+    if (!state.id || !el.desk.clientWidth) return;
+    if (!current().reflows) {
+      refit();
+      return;
+    }
     if (state.currentMeasure) showMeasure(state.currentMeasure);
     const w = el.score.clientWidth;
     if (w > 0 && Math.abs(w - lastRenderWidth) > 32) resizeRender();
-  }).observe(el.score);
+  }).observe(el.desk);
+  let first = true;
+  layout.watch(() => {
+    if (!first) void relayout();
+    first = false;
+  });
   el.audio.addEventListener("pause", () => {
     if (pendingResizeRender && state.id) void render({ reloadAudio: false });
   });
@@ -537,7 +594,8 @@ export function setZoom(z: number): void {
   state.zoom = Math.max(24, Math.min(80, z));
   el.zoom.value = String(state.zoom);
   el.zoomVal.value = `${Math.round((state.zoom / 40) * 100)}%`;
-  rerender();
+  if (current().reflows) rerender();
+  else if (state.id) refit();
 }
 const rerender = debounce(() => void render({ reloadAudio: false }), 200);
 

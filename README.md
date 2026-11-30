@@ -43,6 +43,7 @@ Set `WITH_OMR=1` only if you want standalone CPU OMR baked directly into the Mac
 - **Home:** drop or upload a file, photograph a page, write a tune in ABC, or try a sample.
 - **Projects** (`/` searches): every saved score with its first page, as a grid or a list; filter, sort, rename, delete.
 - **Score:** **View** and **Edit**; play, loop, tempo and key in the transport; Download and Settings. **Parts** (`\`) opens the inspector: parts and volumes, practice, audio and ABC. **Edit** (`E`) adds the palette, undo and redo, and the printed bar.
+- **Sheet layout** (at the zoom, or in Settings): A4 pages (Shift+`A`), one line without end (Shift+`W`) or one page without end (Shift+`H`); remembered on this device. **Score only** (`O`, Esc to come back) hides everything else.
 - **Piano roll** (`K`): the falling notes and the keys, under the sheet.
 - The layout follows the width of the workspace, not of the window, so it adapts with the rail and the inspector open or closed: from a 320 px phone to a wide screen.
 
@@ -81,7 +82,7 @@ Set `WITH_OMR=1` only if you want standalone CPU OMR baked directly into the Mac
 | `POST /api/scores/{id}/read` | Read a kept scan again, without uploading it |
 | `PATCH /api/scores/{id}` `{name}` | Rename a saved score |
 | `DELETE /api/scores/{id}` | Delete a score, its uploaded file and its cached audio, for good |
-| `GET /api/scores/{id}/render?transpose=&width=&scale=&clefs=2:alto,3:tenor&expressive=true` | SVG pages, warped/straight `timemap`, pitches, staves, note→staff map |
+| `GET /api/scores/{id}/render?transpose=&width=&scale=&clefs=2:alto,3:tenor&expressive=true&layout=tall` | SVG pages (`layout` is `tall`, `page` for A4 or `wide` for one line), warped/straight `timemap`, pitches, staves, note→staff map |
 | `GET /api/scores/{id}/audio.wav?transpose=&mute=5,6&levels=1:40,3:75&expressive=true` | FluidSynth mix (`levels` is staff:percent), cached per transpose + mute + levels + expressive mode; the last four mixes with levels are kept |
 | `GET /api/scores/{id}/score.mid?transpose=&mute=&levels=&expressive=true` | Expressive or straight MIDI |
 | `GET /api/scores/{id}/info` | Title, composer, key, time, BPM, range, detected `annotations`, and for scans `checkBars`: bars that don't add up |
@@ -128,7 +129,7 @@ Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `
 
 ## Tests
 
-The full 448-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
+The full 449-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
 
 ```bash
 docker compose --profile test run --rm --build test

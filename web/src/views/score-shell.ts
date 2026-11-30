@@ -1,9 +1,12 @@
 // What is around the sheet: the inspector and its tabs, the piano roll, full screen.
 
 import { el } from "../core/dom";
-import { inspectorOpen, setInspector } from "../core/layout";
+import { inspectorOpen, scoreOnly, setInspector } from "../core/layout";
+import { route } from "../core/router";
 import { store } from "../core/store";
+import { leaveEdit } from "../score/edit";
 import { setFalling, setKeyLabels } from "../score/keyboard";
+import { LAYOUTS, layout, setLayout, type LayoutName } from "../score/layouts";
 
 type Labels = "white" | "all" | "off";
 
@@ -90,7 +93,45 @@ export function toggleFullScreen(): void {
   else void document.documentElement.requestFullscreen?.().catch(() => undefined);
 }
 
+function initLayouts(): void {
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>("[data-sheet]")];
+  for (const b of buttons) {
+    const name = b.dataset.sheet as LayoutName;
+    b.title = LAYOUTS[name].title;
+    b.addEventListener("click", () => setLayout(name));
+  }
+  layout.watch((name) => buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.sheet === name))));
+}
+
+export const toggleOnly = (): void => scoreOnly.set(!scoreOnly.get());
+
+/** Nothing but the score, and a small bar to play it and to come back. */
+function initOnly(): void {
+  scoreOnly.watch((only) => {
+    if (only) leaveEdit();
+    document.body.toggleAttribute("data-only", only);
+    el.onlyBtn.setAttribute("aria-pressed", String(only));
+    const label = only ? "Show everything (Esc)" : "Score only (O)";
+    el.onlyBtn.title = label;
+    el.onlyBtn.setAttribute("aria-label", only ? "Show everything" : "Score only");
+    el.onlyPlay.hidden = !only;
+  });
+  el.onlyBtn.addEventListener("click", toggleOnly);
+  el.menuOnly.addEventListener("click", () => scoreOnly.set(true));
+  el.onlyPlay.addEventListener("click", () => el.play.click());
+  const showPlaying = () => {
+    const on = !el.audio.paused;
+    el.onlyPlay.querySelector(".i-play")?.classList.toggle("hidden", on);
+    el.onlyPlay.querySelector(".i-pause")?.classList.toggle("hidden", !on);
+    el.onlyPlay.setAttribute("aria-label", on ? "Pause" : "Play");
+  };
+  for (const e of ["play", "pause", "ended"]) el.audio.addEventListener(e, showPlaying);
+  route.watch((r) => r.screen !== "score" && scoreOnly.set(false));
+}
+
 export function initScoreShell(): void {
+  initLayouts();
+  initOnly();
   initInspector();
   initRoll();
   el.fullBtn.hidden = !document.fullscreenEnabled;

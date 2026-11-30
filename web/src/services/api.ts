@@ -28,6 +28,7 @@ export interface RenderParams {
   scale: number;
   clefs?: string;
   expressive?: boolean;
+  layout?: string;
 }
 
 export interface MixParams {
@@ -59,6 +60,7 @@ export function renderScore(id: string, q: RenderParams, signal?: AbortSignal): 
   });
   if (q.clefs) params.set("clefs", q.clefs);
   if (q.expressive === false) params.set("expressive", "false");
+  if (q.layout) params.set("layout", q.layout);
   return request<Rendered>(`/api/scores/${encodeURIComponent(id)}/render?${params}`, { signal });
 }
 
