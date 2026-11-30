@@ -5,7 +5,7 @@
 import { api, postJson } from "../services/api";
 import { el, h, setStatus } from "../core/dom";
 import { register } from "../core/commands";
-import { scoreOnly } from "../core/layout";
+import { mode, scoreOnly } from "../core/layout";
 import { icon } from "../core/icons";
 import { route } from "../core/router";
 import { hidePrint, printWanted, showPrint, togglePrint } from "./printed";
@@ -106,8 +106,8 @@ function stop(): void {
 }
 
 function showMode(): void {
-  el.editBtn.setAttribute("aria-pressed", String(on));
-  el.viewBtn.setAttribute("aria-pressed", String(!on));
+  if (on) mode.set("edit");
+  else if (mode.get() === "edit") mode.set("view");
   for (const part of [el.editBar, el.editHistory, el.editNote]) part.hidden = !on;
 }
 
@@ -717,6 +717,7 @@ export function initEdit(h_: Hooks): void {
   buildBar();
   el.editBtn.addEventListener("click", () => void start());
   el.viewBtn.addEventListener("click", () => void (on && finish()));
+  mode.watch((m) => m !== "edit" && leaveEdit());
   register({
     id: "edit", title: "Correct notes, or finish", group: "Score", keys: ["e"],
     when: () => route.get().screen === "score" && !el.editBtn.disabled, run: () => void start(),

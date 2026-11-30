@@ -57,6 +57,14 @@
   .dot[data-tone="ok"] { background: var(--color-ok); }
   .dot[data-tone="warm"] { background: var(--color-warm); }
 
+  /* The colour of a staff, as a dot */
+  .colour {
+    @apply size-5 shrink-0 cursor-pointer appearance-none rounded-full border-0 bg-transparent p-0;
+    &::-webkit-color-swatch-wrapper { padding: 3px; }
+    &::-webkit-color-swatch { border: 0; border-radius: 50%; }
+    &::-moz-color-swatch { border: 0; border-radius: 50%; }
+    &:hover { box-shadow: 0 0 0 2px var(--color-line); }
+  }
   .tabs { @apply flex min-w-0 flex-1 gap-1 overflow-x-auto; scrollbar-width: none; }
   .tab {
     @apply shrink-0 rounded-lg px-3 text-sm font-medium text-ink-soft;

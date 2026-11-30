@@ -60,6 +60,8 @@
       <symbol id="i-page" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol>
       <symbol id="i-wide" viewBox="0 0 24 24"><path d="M4 8h16M4 12h16M17 9l3 3-3 3M4 16h9"/></symbol>
       <symbol id="i-tall" viewBox="0 0 24 24"><path d="M8 4v13M12 4v16M9 17l3 3 3-3M16 4v13"/></symbol>
+      <symbol id="i-game" viewBox="0 0 24 24"><path d="M7.5 8h9a5 5 0 0 1 4.9 6l-.6 2.8a2.3 2.3 0 0 1-4.100.9L15 15.5H9l-1.700 2.200a2.3 2.3 0 0 1-4.100-.9L2.600 14a5 5 0 0 1 4.9-6zM8 10.5v3M6.5 12h3M15.5 11h.1M17.5 13h.1"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
       <symbol id="i-only" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     </defs>
@@ -108,9 +110,10 @@
       <header id="top" class="topbar">
         <div class="top-left">
           <button type="button" class="ghost-btn rail-open" aria-label="Open the navigation" aria-controls="rail"><svg class="icon" aria-hidden="true"><use href="#i-rail"/></svg></button>
-          <div class="segmented" role="group" aria-label="View or edit">
+          <div class="segmented" role="group" aria-label="View, edit or play along">
             <button type="button" class="segment" id="view-btn" aria-pressed="true" title="View"><svg class="icon" aria-hidden="true"><use href="#i-stand"/></svg><span class="segment-text">View</span></button>
             <button type="button" class="segment" id="edit-btn" aria-pressed="false" aria-controls="edit-bar" title="Correct notes (E)" disabled><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg><span class="segment-text">Edit</span></button>
+            <button type="button" class="segment" id="game-btn" aria-pressed="false" aria-controls="game" title="Play along (G)" disabled><svg class="icon" aria-hidden="true"><use href="#i-game"/></svg><span class="segment-text">Play along</span></button>
           </div>
           <div class="top-title">
             <h1 id="title">No score open</h1>
@@ -209,7 +212,7 @@
 
       <!-- ===== Score ===== -->
       <div class="screen stage" id="screen-score">
-        <div id="strip" class="strip"></div>
+        <div id="strip" class="strip"><section id="game" class="game" aria-label="Play along" hidden></section></div>
         <!-- Correcting notes on the sheet -->
         <aside id="edit-bar" class="palette" role="toolbar" aria-label="Correct the selected note" hidden></aside>
         <main id="desk" class="desk" aria-label="Sheet">
@@ -274,6 +277,7 @@
                 </div>
                 <ul id="parts" class="card card-list"></ul>
                 <button type="button" id="reset-volumes" class="chip" hidden>All volumes to 100%</button>
+                <button type="button" id="reset-colours" class="chip" hidden>Colours as they were</button>
                 <label class="block space-y-1.5" id="clef-layout-field" hidden>
                   <span class="field-label">Choir clefs</span>
                   <select id="clef-layout" class="select">
@@ -284,7 +288,7 @@
                     <option value="mezzo,alto,tenor,baritone">C clefs throughout</option>
                   </select>
                 </label>
-                <p class="text-xs leading-relaxed text-ink-soft">The sliders set how loud each staff plays; muting leaves it out. The piano re-renders with either. Click a note to hear it; Shift-click to hear every part at that beat.</p>
+                <p class="text-xs leading-relaxed text-ink-soft">The dot of a staff is its colour; choose another by clicking it. The sliders set how loud each staff plays; muting leaves it out. The piano re-renders with either. Click a note to hear it; Shift-click to hear every part at that beat.</p>
               </div>
             </section>
 

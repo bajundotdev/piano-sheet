@@ -16,6 +16,10 @@ for (const m of [phone, tablet]) m.addEventListener("change", () => width.set(no
 export const railOpen = signal(false);
 export const inspectorOpen = signal(false);
 
+/** What the score is open for. */
+export type Mode = "view" | "edit" | "game";
+export const mode = signal<Mode>("view");
+
 /** Nothing but the score. */
 export const scoreOnly = signal(false);
 

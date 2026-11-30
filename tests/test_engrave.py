@@ -184,6 +184,14 @@ def test_both_hands_of_one_part_get_their_own_volume(tmp_path):
         assert len({m.channel for t in mixed.tracks for m in t if m.type == "note_on"}) == 2
 
 
+def test_notes_held_on_by_a_tie_are_named(tmp_path):
+    abc = tmp_path / "t.abc"
+    abc.write_text("X:1\nM:4/4\nL:1/4\nK:C\nC-C D2|E4-|E2 F2|\n")
+    r = engrave.engrave(abc, expressive=False)
+    first = [e["on"][0] for e in r["timemap"] if e.get("on")]
+    assert [n in r["held"] for n in first] == [False, True, False, False, True, False] and len(r["held"]) == 2
+
+
 def test_midi_transpose(satb_render):
     xml, _ = satb_render
     plain = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml)))

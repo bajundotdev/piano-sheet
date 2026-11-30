@@ -7,7 +7,8 @@ import { activeKeyList, drawFalling, paintKeys } from "./keyboard";
 import { followKeys } from "./keysize";
 import { initLoop, isLooping, loopJump } from "./loop";
 import { noteName } from "../core/music";
-import { audibleStaff, labelFor, mixParams, state } from "../core/state";
+import { moving, playhead } from "../core/playhead";
+import { colourVar, labelFor, mixParams, shownStaff, state } from "../core/state";
 import { setTarget } from "./tuner";
 
 const TEMPO_STEPS = [50, 60, 70, 75, 80, 85, 90, 95, 100, 105, 110, 120, 135, 150, 175];
@@ -146,7 +147,7 @@ export function initPlayer(): void {
     el.sourcePiano.hidden = false;
   });
   el.sourcePiano.addEventListener("click", () => usePiano());
-  addEventListener("resize", () => drawFalling(el.audio.currentTime * 1000, audibleStaff));
+  addEventListener("resize", () => drawFalling(playhead(), shownStaff));
 }
 
 export function usePiano(reload = true): void {
@@ -258,15 +259,13 @@ function entryAt(t: number): number {
   return ans;
 }
 
-const COLOUR_CLASSES = ["playing", "c1", "c2", "c3", "c4", "cp"];
-
 export function tick(force = false): void {
-  const t = el.audio.currentTime * 1000;
+  const t = playhead();
   const dur = el.audio.duration || 0;
-  el.clock.textContent = `${fmt(el.audio.currentTime)} / ${fmt(dur)}`;
-  if (!scrubbing && dur) el.scrub.value = String(Math.round((el.audio.currentTime / dur) * 1000));
+  el.clock.textContent = `${fmt(t / 1000)} / ${fmt(dur)}`;
+  if (!scrubbing && dur) el.scrub.value = String(Math.round((t / 1000 / dur) * 1000));
   el.scrub.style.setProperty("--at", `${Number(el.scrub.value) / 10}%`);
-  drawFalling(t, audibleStaff);
+  drawFalling(t, shownStaff);
 
   const idx = entryAt(t);
   if (idx === state.activeIdx && !force) return;
@@ -276,16 +275,15 @@ export function tick(force = false): void {
   for (let i = incremental ? state.activeIdx + 1 : 0; i <= idx; i++) {
     const e = state.timemap[i]!;
     for (const id of e.off ?? []) next.delete(id);
-    for (const id of e.on ?? []) if (audibleStaff(state.noteStaff[id] ?? 1)) next.add(id);
+    for (const id of e.on ?? []) if (shownStaff(state.noteStaff[id] ?? 1)) next.add(id);
     if (e.measureOn) measure = e.measureOn;
   }
-  for (const id of state.active) if (!next.has(id)) state.nodes.get(id)?.classList.remove(...COLOUR_CLASSES);
+  for (const id of state.active) if (!next.has(id)) state.nodes.get(id)?.classList.remove("playing");
   for (const id of next) {
     const node = state.nodes.get(id);
     if (!node) continue;
     node.classList.add("playing");
-    const c = state.colour[state.noteStaff[id] ?? 1];
-    if (c) node.classList.add(c);
+    (node as SVGElement).style.setProperty("--part", colourVar(state.noteStaff[id] ?? 1));
   }
   state.active = next;
   state.activeIdx = idx;
@@ -343,7 +341,7 @@ export function showMeasure(id: string | null): void {
 }
 
 function follow(node: Element): void {
-  if (!el.follow.checked || el.audio.paused) return;
+  if (!el.follow.checked || !moving()) return;
   const r = node.getBoundingClientRect();
   const d = el.desk.getBoundingClientRect();
   const down = r.top < d.top + 24 || r.bottom > d.bottom - 24;

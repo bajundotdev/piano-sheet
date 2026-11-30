@@ -45,6 +45,7 @@ export const el = {
   fullBtn: byId<HTMLButtonElement>("full-btn"),
   strip: byId<HTMLDivElement>("strip"),
 
+  resetColours: byId<HTMLButtonElement>("reset-colours"),
   resetVolumes: byId<HTMLButtonElement>("reset-volumes"),
   scans: byId<HTMLUListElement>("scans"),
   title: byId<HTMLHeadingElement>("title"),
@@ -68,6 +69,8 @@ export const el = {
   tabAbc: byId<HTMLButtonElement>("tab-abc"),
 
   paperSpace: byId<HTMLDivElement>("paper-space"),
+  game: byId<HTMLElement>("game"),
+  gameBtn: byId<HTMLButtonElement>("game-btn"),
   onlyBtn: byId<HTMLButtonElement>("only-btn"),
   onlyPlay: byId<HTMLButtonElement>("only-play"),
   menuOnly: byId<HTMLButtonElement>("menu-only"),

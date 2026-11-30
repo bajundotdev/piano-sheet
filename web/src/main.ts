@@ -4,19 +4,21 @@ import "./styles/index.css";
 
 import { initShortcuts, register } from "./core/commands";
 import { el, setStatus, statusIs } from "./core/dom";
-import { inspectorOpen, scoreOnly, setInspector } from "./core/layout";
+import { inspectorOpen, mode, scoreOnly, setInspector } from "./core/layout";
 import { initMenus } from "./core/menus";
 import { go, initRouter, route } from "./core/router";
-import { audibleStaff, state } from "./core/state";
+import { playhead } from "./core/playhead";
+import { shownStaff, state } from "./core/state";
 import { audioCtx } from "./score/audition";
 import { showChecks } from "./score/check";
-import { editPitch, editRedrawn, initEdit, leaveEdit } from "./score/edit";
+import { editPitch, editRedrawn, initEdit } from "./score/edit";
+import { gameKey, gameRedrawn, initGame, isPlaying } from "./score/game";
 import { buildKeyboard, drawFalling, invalidatePalette } from "./score/keyboard";
 import { initKeySize } from "./score/keysize";
 import { setLayout } from "./score/layouts";
 import { initPlayer, pause, seekBy, seekTo, setAudio, showMeasure, togglePlay } from "./score/player";
 import { initPrinted } from "./score/printed";
-import { debounce, drawn, hear, initParts, loadInfo, loadScore, render, setExpressive, setTranspose, setZoom } from "./score/score";
+import { debounce, dimMutedStaves, drawn, hear, initParts, loadInfo, loadScore, render, setExpressive, setTranspose, setZoom } from "./score/score";
 import { stopMic, toggleMic } from "./score/tuner";
 import { postJson } from "./services/api";
 import { checkWorker, describeWorker, loadHealth, status } from "./services/health";
@@ -28,7 +30,7 @@ import { showHelp } from "./views/help";
 import { initHome } from "./views/home";
 import { initProjects, searchProjects } from "./views/projects";
 import { initRail } from "./views/rail";
-import { initScoreShell, showTab, toggleFullScreen, toggleOnly } from "./views/score-shell";
+import { initScoreShell, showRoll, showTab, toggleFullScreen, toggleOnly } from "./views/score-shell";
 import { initTheme, themeChanged } from "./views/theme";
 
 const onScore = (): boolean => route.get().screen === "score" && state.id !== null;
@@ -46,7 +48,7 @@ async function showRoute(): Promise<void> {
   const r = route.get();
   if (r.screen !== "score") {
     pause();
-    leaveEdit();
+    mode.set("view");
     stopMic();
     document.title = r.screen === "projects" ? "Projects · Sheet Piano" : "Sheet Piano";
     return;
@@ -125,7 +127,7 @@ function initAbcEditor(): void {
 }
 
 function initCommands(): void {
-  const playback = { group: "Playback", when: onScore };
+  const playback = { group: "Playback", when: () => onScore() && !isPlaying() };
   register(
     { id: "play", title: "Play or pause", keys: ["Space"], ...playback, run: () => { audioCtx(); togglePlay(); } },
     { id: "forward", title: "Forward 5 seconds", keys: ["ArrowRight"], ...playback, run: () => seekBy(5) },
@@ -158,7 +160,7 @@ initTheme();
 initCommands();
 buildKeyboard((p) => {
   hear([{ pitch: p }], 0.8);
-  editPitch(p);
+  if (!gameKey(p)) editPitch(p);
 });
 initScoreShell();
 initKeySize();
@@ -182,10 +184,12 @@ initEdit({
     if (state.transpose) setTranspose(0);
   },
 });
+initGame({ showRoll, dim: dimMutedStaves });
 drawn.on(editRedrawn);
+drawn.on(gameRedrawn);
 themeChanged.on(() => {
   invalidatePalette();
-  drawFalling(el.audio.currentTime * 1000, audibleStaff);
+  drawFalling(playhead(), shownStaff);
   showMeasure(state.currentMeasure);
 });
 renamed.watch((meta) => meta && showName(meta));

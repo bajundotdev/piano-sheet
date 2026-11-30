@@ -1,7 +1,7 @@
 // What is around the sheet: the inspector and its tabs, the piano roll, full screen.
 
 import { el } from "../core/dom";
-import { inspectorOpen, scoreOnly, setInspector } from "../core/layout";
+import { inspectorOpen, mode, scoreOnly, setInspector } from "../core/layout";
 import { route } from "../core/router";
 import { store } from "../core/store";
 import { leaveEdit } from "../score/edit";
@@ -129,7 +129,23 @@ function initOnly(): void {
   route.watch((r) => r.screen !== "score" && scoreOnly.set(false));
 }
 
+/** Show the piano roll with falling notes. */
+export function showRoll(): void {
+  showKeys(true);
+  for (const c of document.querySelectorAll<HTMLInputElement>(".view-falling")) c.checked = true;
+  setFalling(true);
+}
+
+function initModes(): void {
+  mode.watch((m) => {
+    for (const [b, is] of [[el.viewBtn, "view"], [el.editBtn, "edit"], [el.gameBtn, "game"]] as const) b.setAttribute("aria-pressed", String(m === is));
+    document.body.dataset.mode = m;
+  });
+  scoreOnly.watch((only) => only && mode.get() === "game" && mode.set("view"));
+}
+
 export function initScoreShell(): void {
+  initModes();
   initLayouts();
   initOnly();
   initInspector();

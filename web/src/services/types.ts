@@ -85,8 +85,7 @@ export interface Rendered {
   pitches: Record<string, number>;
   staves: Staff[];
   noteStaff: Record<string, number>;
+  /** Notes that a tie holds on. */
+  held?: string[];
   durationMs: number;
 }
-
-/** Colour class for a staff: c1..c4 for voices or hands, cp for piano under a choir. */
-export type PartColour = "c1" | "c2" | "c3" | "c4" | "cp";

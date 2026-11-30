@@ -2,8 +2,8 @@
 
 import { el } from "../core/dom";
 import { isBlack, keyLetter, noteName, octave, pc } from "../core/music";
-import { audibleStaff, state } from "../core/state";
-import type { PartColour } from "../services/types";
+import { colourVar, shownStaff, state } from "../core/state";
+import { playhead } from "../core/playhead";
 
 const LOW = 21;
 const HIGH = 108;
@@ -114,21 +114,32 @@ export function markRange(lo: number | null, hi = 0): void {
 }
 
 let lit: HTMLDivElement[] = [];
-export function paintKeys(list: { pitch: number; cls?: PartColour }[]): void {
-  for (const k of lit) k.classList.remove("down", "c1", "c2", "c3", "c4", "cp");
+export function paintKeys(list: { pitch: number; colour?: string }[]): void {
+  for (const k of lit) {
+    k.classList.remove("down");
+    k.style.removeProperty("--part");
+  }
   lit = [];
-  for (const { pitch, cls } of list) {
+  for (const { pitch, colour } of list) {
     const k = keyEls.get(pitch);
     if (!k) continue;
     k.classList.add("down");
-    if (cls) k.classList.add(cls);
+    if (colour) k.style.setProperty("--part", colour);
     lit.push(k);
   }
 }
 
-export const activeKeyList = (): { pitch: number; cls?: PartColour }[] =>
+/** Mark keys for a moment or until they are marked otherwise. */
+export function markKey(pitch: number, mark: "next" | "hit" | "miss", on: boolean, colour?: string): void {
+  const k = keyEls.get(pitch);
+  if (!k) return;
+  k.classList.toggle(mark, on);
+  if (colour) k.style.setProperty("--next", colour);
+}
+
+export const activeKeyList = (): { pitch: number; colour?: string }[] =>
   [...state.active]
-    .map((id) => ({ pitch: state.pitches[id] ?? -1, cls: state.colour[state.noteStaff[id] ?? 1] }))
+    .map((id) => ({ pitch: state.pitches[id] ?? -1, colour: colourVar(state.noteStaff[id] ?? 1) }))
     .filter((x) => x.pitch >= 0);
 
 // ---------- falling notes ----------
@@ -144,7 +155,7 @@ export function invalidatePalette(): void {
 export function setFalling(on: boolean): void {
   fallingOn = on;
   el.falling.hidden = !on;
-  drawFalling(el.audio.currentTime * 1000, audibleStaff);
+  drawFalling(playhead(), shownStaff);
 }
 
 function cssVar(name: string): string {
@@ -181,10 +192,9 @@ export function drawFalling(nowMs: number, audible: (staff: number) => boolean =
 
   const pad = 4; // the keys element is inset by px-1
   const kw = W - pad * 2;
-  const colours: Record<string, string> = {};
+  const colours: Record<number, string> = {};
   const colourOf = (staff: number) => {
-    const cls = state.colour[staff] ?? "c1";
-    return (colours[cls] ??= cssVar(`--color-${cls === "cp" ? "pp" : cls.replace("c", "p")}`));
+    return (colours[staff] ??= state.tints[staff] ?? cssVar(`--color-${state.colour[staff] ?? "p1"}`));
   };
   const yOf = (t: number) => H - ((t - nowMs) / LOOKAHEAD_MS) * H;
 

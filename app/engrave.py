@@ -139,6 +139,14 @@ def _staff_info(mei: str) -> tuple[list[dict], dict[str, int]]:
     return staves, note_staff
 
 
+def _held_on(mei: str) -> list[str]:
+    """The notes that a tie holds on, which aren't struck again."""
+    root = ET.fromstring(mei)
+    held = {(tie.get("endid") or "").lstrip("#") for tie in root.iter(_q("tie"))}
+    held |= {note.get(XML_ID) or "" for note in root.iter(_q("note")) if (note.get("tie") or "i")[0] in "mt"}
+    return sorted(held - {""})
+
+
 def _prepared(path: Path, options: dict, transpose: int, clefs: dict[int, str] | None) -> verovio.toolkit:
     """A toolkit with the score loaded, clefs swapped (via MEI) and transposition applied."""
     if not clefs:
@@ -224,6 +232,7 @@ def engrave(
         "pitches": pitches,
         "staves": staves,
         "noteStaff": note_staff,
+        "held": _held_on(mei),
         "durationMs": duration_ms,
     }
 

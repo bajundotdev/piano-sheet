@@ -108,6 +108,7 @@ body:not([data-screen="score"]) :is(.top-left, .top-right, .transport, .seek, .d
 }
 @container workspace (max-width: 58rem) { .tool-text { display: none; } }
 @container workspace (min-width: 71rem) and (max-width: 84rem) { .tool-text { display: none; } }
+@container workspace (min-width: 71rem) and (max-width: 96rem) { .segment:not([aria-pressed="true"]) .segment-text { display: none; } }
 @container workspace (max-width: 44rem) {
   .transport { grid-area: midb; justify-content: space-between; padding-block: .25rem; }
   .seek { grid-area: seekb; border-bottom: 0; border-top: 1px solid var(--color-line); height: 1.5rem; }
@@ -125,8 +126,10 @@ body:not([data-screen="score"]) :is(.top-left, .top-right, .transport, .seek, .d
   .pill output { min-width: 3.1rem; }
   /* Undo and redo take the place of the download, which needs no editing */
   .frame:has(#edit-history:not([hidden])) :is(#export-btn, .top-title) { display: none; }
+  .segment { padding-inline: .55rem; }
+  .top-left { gap: .3rem; }
 }
-@container workspace (max-width: 22rem) { .clock { display: none; } .segment { padding-inline: .5rem; } .top-left { gap: .3rem; } }
+@container workspace (max-width: 22rem) { .clock { display: none; } .segment { padding-inline: .4rem; } .frame:has(#edit-history:not([hidden])) [popovertarget="menu-view"] { display: none; } }
 
 /* A phone on its side: one bar, so that there is a sheet */
 @media (max-height: 30rem) {

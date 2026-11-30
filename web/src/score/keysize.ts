@@ -3,7 +3,8 @@
 
 import { el, h } from "../core/dom";
 import { drawFalling, keySpan, setSwipe } from "./keyboard";
-import { audibleStaff } from "../core/state";
+import { moving, playhead } from "../core/playhead";
+import { shownStaff } from "../core/state";
 import { store } from "../core/store";
 
 const WHITE_KEYS = 52;
@@ -67,7 +68,7 @@ function apply(): void {
   el.keysFewer.disabled = count <= MIN_COUNT;
   el.keysMore.disabled = count >= ALL;
   for (const b of el.keyPresets.querySelectorAll<HTMLElement>("button")) b.setAttribute("aria-pressed", String(Number(b.dataset.n) === count));
-  drawFalling(el.audio.currentTime * 1000, audibleStaff);
+  drawFalling(playhead(), shownStaff);
 }
 
 function setHeight(px: number, remember = true): void {
@@ -100,7 +101,7 @@ function panBy(px: number): void {
 
 /** While a score plays, slide to the sounding notes when none of them is in view. */
 export function followKeys(pitches: number[]): void {
-  if (el.keysPan.hidden || el.audio.paused || !el.follow.checked || !pitches.length) return;
+  if (el.keysPan.hidden || !moving() || !el.follow.checked || !pitches.length) return;
   if (performance.now() - touched < 4000) return;
   const total = el.keysStage.offsetWidth;
   const w = view();

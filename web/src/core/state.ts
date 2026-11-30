@@ -1,4 +1,4 @@
-import type { AiWorkerStatus, PartColour, ScoreInfo, ScoreMeta, Staff, TimemapEntry } from "../services/types";
+import type { AiWorkerStatus, ScoreInfo, ScoreMeta, Staff, TimemapEntry } from "../services/types";
 
 export const state = {
   id: null as string | null,
@@ -11,6 +11,8 @@ export const state = {
   timemap: [] as TimemapEntry[],
   pitches: {} as Record<string, number>,
   noteStaff: {} as Record<string, number>,
+  /** Notes that a tie holds on, which aren't struck. */
+  held: new Set<string>(),
   staves: [] as Staff[],
   onTime: new Map<string, number>(),
   offTime: new Map<string, number>(),
@@ -23,6 +25,10 @@ export const state = {
   active: new Set<string>(),
   activeIdx: -1,
   currentMeasure: null as string | null,
+  /** Where the playhead is while a game moves it, in ms. */
+  at: null as number | null,
+  /** The staves that are played in a game. */
+  game: null as ReadonlySet<number> | null,
 
   // Mix and layout
   muted: new Set<number>(),
@@ -30,7 +36,10 @@ export const state = {
   /** Volume of a staff in percent; a staff not in here plays at 100. */
   levels: {} as Record<number, number>,
   clefs: {} as Record<number, string>,
-  colour: {} as Record<number, PartColour>,
+  /** The colour of each staff by itself: p1 to p4 for voices or hands, pp for piano under a choir. */
+  colour: {} as Record<number, string>,
+  /** The colours chosen instead, as #rrggbb. */
+  tints: {} as Record<number, string>,
 
   // Audio
   source: "piano" as "piano" | "file",
@@ -50,6 +59,8 @@ export const levelOf = (n: number): number => state.levels[n] ?? 100;
 /** Not muted by M, S or a preset. */
 export const switchedOn = (n: number): boolean => (state.solo != null ? n === state.solo : !state.muted.has(n));
 export const audibleStaff = (n: number): boolean => switchedOn(n) && levelOf(n) > 0;
+/** The staves that light up and fall: what sounds, or what is played in a game. */
+export const shownStaff = (n: number): boolean => (state.game ? state.game.has(n) : audibleStaff(n));
 const mutedList = (): number[] => state.staves.map((s) => s.n).filter((n) => !audibleStaff(n));
 
 export const mixParams = (extra: { download?: boolean } = {}) => ({
@@ -72,17 +83,15 @@ export function assignColours(): void {
   state.colour = {};
   const choir = state.staves.some((s) => s.label && !isPianoLabel(s)) && state.staves.length > 2;
   if (!choir) {
-    state.staves.forEach((s, i) => (state.colour[s.n] = i % 2 === 0 ? "c1" : "c2"));
+    state.staves.forEach((s, i) => (state.colour[s.n] = i % 2 === 0 ? "p1" : "p2"));
     return;
   }
   let v = 0;
-  for (const s of state.staves) state.colour[s.n] = isPianoLabel(s) ? "cp" : (`c${(v++ % 4) + 1}` as PartColour);
+  for (const s of state.staves) state.colour[s.n] = isPianoLabel(s) ? "pp" : `p${(v++ % 4) + 1}`;
 }
 
-export const colourVar = (n: number): string => {
-  const c = state.colour[n] ?? "c1";
-  return `var(--color-${c === "cp" ? "pp" : c.replace("c", "p")})`;
-};
+/** The colour of a staff, for CSS. */
+export const colourVar = (n: number): string => state.tints[n] ?? `var(--color-${state.colour[n] ?? "p1"})`;
 
 export function labelFor(n: number, short = false): string {
   const s = state.staves.find((x) => x.n === n);

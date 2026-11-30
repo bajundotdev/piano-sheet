@@ -7,13 +7,15 @@ import { activeKeyList, markRange, paintKeys } from "./keyboard";
 import { showChecks } from "./check";
 import { editScoreChanged } from "./edit";
 import { refreshLoop } from "./loop";
+import { mode } from "../core/layout";
+import { colourInput, loadTints, resetTints, tinted } from "./colours";
 import { go } from "../core/router";
 import { event } from "../core/signal";
 import { markOpened } from "../services/library";
 import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "../core/music";
 import { pause, pianoSourceText, seekTo, setAudio, showMeasure, showNowPlaying, showTempo, tick, usePiano } from "./player";
 import {
-  assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, levelOf, mixParams, state, switchedOn,
+  assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, levelOf, mixParams, shownStaff, state, switchedOn,
 } from "../core/state";
 import { current, layout } from "./layouts";
 import { setTarget } from "./tuner";
@@ -63,7 +65,9 @@ export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {})
     if (el.tabAbc.getAttribute("aria-selected") === "true") document.getElementById("tab-parts")?.click();
   }
   el.exportBtn.disabled = false;
+  el.gameBtn.disabled = false;
   editScoreChanged();
+  mode.set("view");
   await render({ newScore: true });
   void loadInfo();
 }
@@ -318,6 +322,7 @@ function indexScore(r: Rendered): void {
   state.pitches = r.pitches;
   state.noteStaff = r.noteStaff;
   state.staves = r.staves;
+  state.held = new Set(r.held ?? []);
   state.onTime = new Map();
   state.offTime = new Map();
   state.nodes = new Map();
@@ -365,6 +370,7 @@ function indexScore(r: Rendered): void {
   }
   state.notes = notes.sort((a, b) => a.on - b.on);
   assignColours();
+  loadTints();
   state.active.clear();
   state.activeIdx = -1;
   state.currentMeasure = null;
@@ -433,8 +439,7 @@ function buildParts(): void {
         setVolume(100);
         mixChanged();
       });
-      const dot = h("span", { class: "size-2.5 shrink-0 rounded-full" });
-      dot.style.background = colourVar(s.n);
+      const dot = colourInput(s.n, name);
       const li = h(
         "li",
         { class: "grid gap-1.5 px-3 py-2 transition-opacity" },
@@ -469,6 +474,7 @@ function syncPartButtons(): void {
     if (shown) shown.value = `${levelOf(n)}%`;
   }
   el.resetVolumes.hidden = !Object.keys(state.levels).length;
+  el.resetColours.hidden = !Object.keys(state.tints).length;
   const muted = state.staves.map((s) => s.n).filter((n) => !switchedOn(n));
   for (const b of el.partPresets.querySelectorAll<HTMLButtonElement>("button")) {
     const want = state.staves.filter((s) =>
@@ -478,11 +484,11 @@ function syncPartButtons(): void {
   }
 }
 
-function dimMutedStaves(): void {
+export function dimMutedStaves(): void {
   for (const measure of el.score.querySelectorAll("g.measure")) {
     [...measure.children]
       .filter((c) => c.classList.contains("staff"))
-      .forEach((staff, i) => staff.classList.toggle("muted", !audibleStaff(state.staves[i]?.n ?? i + 1)));
+      .forEach((staff, i) => staff.classList.toggle("muted", !shownStaff(state.staves[i]?.n ?? i + 1)));
   }
 }
 
@@ -509,6 +515,11 @@ export function initParts(): void {
         .map((s) => s.n),
     );
     mixChanged();
+  });
+  el.resetColours.addEventListener("click", resetTints);
+  tinted.on(() => {
+    el.resetColours.hidden = !Object.keys(state.tints).length;
+    tick(true);
   });
   el.resetVolumes.addEventListener("click", () => {
     state.levels = {};
@@ -639,7 +650,7 @@ export function hear(entries: { pitch: number; staff?: number }[], seconds = 0.9
   const mixed = new Set(entries.map((x) => x.staff)).size > 1;
   void playNotes(entries.map((x) => x.pitch), seconds, mixed ? entries.map((x) => (x.staff ? levelOf(x.staff) : 100)) : []);
   if (el.audio.paused) {
-    paintKeys(entries.map((x) => ({ pitch: x.pitch, cls: x.staff ? state.colour[x.staff] : undefined })));
+    paintKeys(entries.map((x) => ({ pitch: x.pitch, colour: x.staff ? colourVar(x.staff) : undefined })));
     clearTimeout(flash);
     flash = setTimeout(() => el.audio.paused && paintKeys(activeKeyList()), seconds * 1000);
     el.now.replaceChildren(...entries.map((x) => h("span", {}, (x.staff ? labelFor(x.staff, true) : "") + noteName(x.pitch))));
