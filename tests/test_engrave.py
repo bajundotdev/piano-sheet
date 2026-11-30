@@ -184,6 +184,13 @@ def test_both_hands_of_one_part_get_their_own_volume(tmp_path):
         assert len({m.channel for t in mixed.tracks for m in t if m.type == "note_on"}) == 2
 
 
+def test_grace_notes_are_named(tmp_path):
+    abc = tmp_path / "t.abc"
+    abc.write_text("X:1\nM:4/4\nL:1/4\nK:C\n{g}C {fe}D E F|\n")
+    r = engrave.engrave(abc, expressive=False)
+    assert len(r["graces"]) == 3 and set(r["graces"]) <= set(r["pitches"])
+
+
 def test_notes_held_on_by_a_tie_are_named(tmp_path):
     abc = tmp_path / "t.abc"
     abc.write_text("X:1\nM:4/4\nL:1/4\nK:C\nC-C D2|E4-|E2 F2|\n")

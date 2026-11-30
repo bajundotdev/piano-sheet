@@ -42,6 +42,8 @@ class Event:
     voice: str
     notes: list[ET.Element]
     graces: list[ET.Element] = field(default_factory=list)
+    # Grace notes after the last note of a voice
+    tail: list[ET.Element] = field(default_factory=list)
 
     @property
     def end(self) -> int:
@@ -81,6 +83,7 @@ def read_bar(measure: ET.Element) -> Bar:
     seen_note = False
     for item in measure:
         if item.tag == "backup":
+            graces = _end_voice(bar, graces)
             position -= _int(item, "duration")
         elif item.tag == "forward":
             position += _int(item, "duration")
@@ -109,8 +112,21 @@ def read_bar(measure: ET.Element) -> Bar:
                 time += _int(item, "offset")
                 item.remove(offset)
             bar.others.append((max(0, time), item))
-    bar.trailing = graces
+    bar.trailing = _end_voice(bar, graces)
     return bar
+
+
+def _end_voice(bar: Bar, graces: list[ET.Element]) -> list[ET.Element]:
+    """Grace notes that no note follows belong to the last one of their voice. Returns those without any."""
+    left = []
+    for grace in graces:
+        key = grace.findtext("staff") or "1", grace.findtext("voice") or "1"
+        last = next((e for e in reversed(bar.events) if e.key == key), None)
+        if last is not None:
+            last.tail.append(grace)
+        else:
+            left.append(grace)
+    return left
 
 
 # ---------- writing ----------
@@ -151,6 +167,7 @@ def write_bar(bar: Bar) -> None:
             for note in event.notes:
                 _tidy(note)
                 measure.append(note)
+            measure.extend(event.tail)
             position = event.end
     for time, other in waiting:
         if other.tag == "attributes" and time != position:
@@ -210,6 +227,7 @@ class Place:
     bar: Bar
     event: Event
     note: ET.Element
+    grace: bool = False
 
 
 def find(root: ET.Element, note_id: str, read: Callable[[ET.Element], Bar] = read_bar) -> Place:
@@ -221,7 +239,10 @@ def find(root: ET.Element, note_id: str, read: Callable[[ET.Element], Bar] = rea
                     for note in event.notes:
                         if note.get("id") == note_id:
                             return Place(part, index, bar, event, note)
-                raise EditError("Grace notes can't be changed yet.")
+                    for note in event.graces:
+                        if note.get("id") == note_id:
+                            return Place(part, index, bar, event, note, grace=True)
+                raise EditError("A grace note after the last note of a bar can't be changed yet.")
     raise EditError("This note isn't in the score any more.")
 
 
@@ -325,7 +346,7 @@ def show_accidentals(part: ET.Element, index: int, bar: Bar, staff: str) -> None
     key = key_alters(fifths_at(part, index))
     now: dict[tuple[str, int], int] = {}
     for event in sorted((e for e in bar.events if e.staff == staff), key=lambda e: (e.onset, e.voice)):
-        for note in event.notes:
+        for note in [*event.graces, *event.notes]:
             pitch = _pitch(note)
             if pitch is None:
                 continue
@@ -614,6 +635,8 @@ def _drop_ties(place: Place, note: ET.Element) -> None:
 def apply(root: ET.Element, note_id: str, op: str, value: Any = None) -> str:
     """Change the note with an id. Returns the id to select next."""
     place = find(root, note_id)
+    if place.grace:
+        raise EditError("That isn't done with a grace note.")
     action = _OPS.get(op)
     if action is None:
         raise EditError(f"Unknown correction: {op}")
@@ -740,6 +763,8 @@ def _op_delete(place: Place, _: Any) -> str:
     if not _is_second(place):
         _shift(bar, event, -event.duration)
     bar.events.remove(event)
+    if event.tail and i:
+        voice[i - 1].tail = event.tail
     if after is not None:
         after.graces = event.graces + after.graces if voice.index(after) > i else after.graces
         return after.notes[0].get("id") or ""

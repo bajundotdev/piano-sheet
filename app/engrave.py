@@ -147,6 +147,15 @@ def _held_on(mei: str) -> list[str]:
     return sorted(held - {""})
 
 
+def _grace_notes(mei: str) -> list[str]:
+    """The grace notes, which look like others in the drawing but for their size."""
+    root = ET.fromstring(mei)
+    found = {note.get(XML_ID) for note in root.iter(_q("note")) if note.get("grace")}
+    for owner in (*root.iter(_q("graceGrp")), *(c for c in root.iter(_q("chord")) if c.get("grace"))):
+        found |= {note.get(XML_ID) for note in owner.iter(_q("note"))}
+    return sorted(i for i in found if i)
+
+
 def _prepared(path: Path, options: dict, transpose: int, clefs: dict[int, str] | None) -> verovio.toolkit:
     """A toolkit with the score loaded, clefs swapped (via MEI) and transposition applied."""
     if not clefs:
@@ -233,6 +242,7 @@ def engrave(
         "staves": staves,
         "noteStaff": note_staff,
         "held": _held_on(mei),
+        "graces": _grace_notes(mei),
         "durationMs": duration_ms,
     }
 

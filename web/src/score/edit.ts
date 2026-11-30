@@ -45,7 +45,9 @@ const QUARTERS = [4, 2, 1, 0.5, 0.25, 0.125];
 const CLEFS = { treble: "Treble", treble8vb: "Treble 8vb", bass: "Bass", alto: "Alto", tenor: "Tenor" } as const;
 const KEYS = ["C\u266D", "G\u266D", "D\u266D", "A\u266D", "E\u266D", "B\u266D", "F", "C", "G", "D", "A", "E", "B", "F\u266F", "C\u266F"];
 /** The note that a click puts on the staff. */
-const pen = { type: 2, dots: 0, voice: 1, tuplet: 0 };
+const pen = { type: 2, dots: 0, voice: 1, tuplet: 0, grace: false };
+/** What isn't done with a grace note. */
+const NOT_GRACE = ["whole", "half", "dot", "triplet", "duplet", "voice1", "voice2", "rest", "tie-all", "beam", "stem"];
 let placing = false;
 let choosing = false; // this press chose a note, so its click doesn't place one
 let ghost: HTMLElement | null = null;
@@ -235,6 +237,7 @@ function showSelection(): void {
   from?.classList.add("edit-from");
   const measure = node?.closest<SVGGElement>("g.measure");
   const isRest = node ? !node.classList.contains("note") : false;
+  const isGrace = Boolean(selected && state.graces.has(selected));
   for (const [name, b] of Object.entries(tools)) {
     if (name === "undo") b.disabled = !counts.undo;
     else if (name === "redo") b.disabled = !counts.redo;
@@ -242,18 +245,23 @@ function showSelection(): void {
     else if (name === "print") b.setAttribute("aria-pressed", String(printWanted()));
     else if (name === "place") b.setAttribute("aria-pressed", String(placing));
     else if (name === "voice1" || name === "voice2") {
-      b.disabled = !placing && (!node || isRest);
+      b.disabled = !placing && (!node || isRest || isGrace);
       b.setAttribute("aria-pressed", String((placing ? pen.voice : node ? voiceNow() : 0) === Number(name.slice(-1))));
+    } else if (placing && name === "grace") {
+      b.disabled = false;
+      b.setAttribute("aria-pressed", String(pen.grace));
+    } else if (name === "slash") {
+      b.disabled = !isGrace;
     } else if (placing && (name === "triplet" || name === "duplet")) {
       b.disabled = false;
       b.setAttribute("aria-pressed", String(pen.tuplet === (name === "triplet" ? 3 : 2)));
     } else if (placing && (name === "dot" || (TYPES as readonly string[]).includes(name))) {
       b.disabled = false;
       b.setAttribute("aria-pressed", String(name === "dot" ? pen.dots > 0 : TYPES[pen.type] === name));
-    } else if (name !== "done") b.disabled = !node || (isRest && ["step-up", "step-down", "sharp", "flat", "natural", "tie", "tie-all", "chord", "beam", "stem", "slur"].includes(name));
+    } else if (name !== "done") b.disabled = !node || (isRest && ["step-up", "step-down", "sharp", "flat", "natural", "tie", "tie-all", "chord", "beam", "stem", "slur", "grace"].includes(name)) || (isGrace && NOT_GRACE.includes(name));
   }
   tools.slur?.setAttribute("aria-pressed", String(Boolean(slurFrom)));
-  if (!placing) for (const n of [...TYPES, "dot", "triplet", "duplet"]) tools[n]?.removeAttribute("aria-pressed");
+  if (!placing) for (const n of [...TYPES, "dot", "triplet", "duplet", "grace"]) tools[n]?.removeAttribute("aria-pressed");
   for (const c of choices) c.disabled = !node;
   const i = barIndex();
   const wrong = state.info?.checkBars?.find((b) => b.index === i);
@@ -405,6 +413,16 @@ function onsetAt(measure: SVGGElement, x: number, layout: Layout): number {
   return best;
 }
 
+/** The time of the first note at or after a point: what a grace note put there leads to. */
+function leadsTo(measure: SVGGElement, staff: SVGGElement, x: number, layout: Layout): number {
+  const heads = [...staff.querySelectorAll<SVGGElement>("g.note")]
+    .filter((n) => voiceOf(n) === pen.voice && !state.graces.has(n.dataset.id ?? "") && layout.notes[n.dataset.id ?? ""] !== undefined)
+    .map((n) => ({ at: layout.notes[n.dataset.id ?? ""]!, box: headBox(n) }))
+    .sort((a, b) => a.box.left - b.box.left);
+  const next = heads.find((n) => n.box.right > x) ?? heads.at(-1);
+  return next?.at ?? onsetAt(measure, x, layout);
+}
+
 function placeAt(x: number, y: number): void {
   void queue(async () => {
     const spot = on ? spotAt(x, y) : null;
@@ -414,9 +432,9 @@ function placeAt(x: number, y: number): void {
     const bar = [...el.score.querySelectorAll("g.measure")].indexOf(measure);
     const staff = [...measure.querySelectorAll(":scope > g.staff")].indexOf(spot.staff) + 1;
     const layout = await api<Layout>(`/api/scores/${id}/edit/bar/${bar}`);
-    const onset = onsetAt(measure, x, layout);
+    const onset = pen.grace ? leadsTo(measure, spot.staff, x, layout) : onsetAt(measure, x, layout);
     const s = await postJson<EditState>(`/api/scores/${id}/edit/place`, {
-      bar, staff, onset, position: spot.position, type: TYPES[pen.type], dots: pen.dots, voice: pen.voice, tuplet: pen.tuplet,
+      bar, staff, onset, position: spot.position, type: TYPES[pen.type], dots: pen.dots, voice: pen.voice, tuplet: pen.grace ? 0 : pen.tuplet, grace: pen.grace,
     });
     if (id === state.id) await took(s, true);
   });
@@ -447,6 +465,7 @@ function setVoice(voice: number): void {
 function setLength(i: number): void {
   if (!placing) return change("type", TYPES[i]!);
   pen.type = i;
+  pen.grace = false;
   showSelection();
 }
 
@@ -462,6 +481,13 @@ function setTuplet(notes: 2 | 3): void {
   if (!placing) return change("tuplet", notes, false);
   pen.tuplet = pen.tuplet === notes ? 0 : notes;
   pen.dots = 0;
+  showSelection();
+}
+
+/** A grace note before the chosen note, or the pen for placing them. */
+function grace(long: boolean): void {
+  if (!placing) return change("grace", long ? "long" : null);
+  pen.grace = !pen.grace;
   showSelection();
 }
 
@@ -600,6 +626,8 @@ function onKey(e: KeyboardEvent): void {
     s: flipStem,
     x: () => setTuplet(e.shiftKey ? 2 : 3),
     u: slur,
+    q: () => grace(e.shiftKey),
+    "/": () => change("slash", null, false),
     Enter: () => change("insert"),
     Delete: () => change("delete", null, false),
     Backspace: () => change("delete", null, false),
@@ -690,6 +718,8 @@ function buildBar(): void {
       tool("delete", "Take it out (Delete)", "Delete", () => change("delete", null, false)),
       tool("rest", "Rest or note (R)", "Rest", () => change("rest")),
       tool("chord", "Another note above, for a chord (C; below with Shift C)", "Chord", () => change("chord", 2)),
+      tool("grace", "Grace note before it; after a grace note another one (Q; without a stroke with Shift Q)", "Grace", () => grace(false)),
+      tool("slash", "The stroke through a grace note (/)", "Stroke", () => change("slash", null, false)),
       tool("slur", "Slur: on its first note, then on its last; on the first note of a slur it takes it off (U)", "Slur", slur),
       tool("tie", "Tie to the next note (T)", "Tie", () => change("tie", null, false)),
       tool("tie-all", "Tie every note of the chord (Shift T)", "Tie all", () => change("tie-all", null, false)),

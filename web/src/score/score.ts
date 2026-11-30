@@ -323,6 +323,7 @@ function indexScore(r: Rendered): void {
   state.noteStaff = r.noteStaff;
   state.staves = r.staves;
   state.held = new Set(r.held ?? []);
+  state.graces = new Set(r.graces ?? []);
   state.onTime = new Map();
   state.offTime = new Map();
   state.nodes = new Map();

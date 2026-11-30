@@ -2,8 +2,9 @@
 
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from fractions import Fraction
 
-from . import edit
+from . import edit, graces
 from .edit import EditError, Event, Place
 
 
@@ -12,7 +13,7 @@ class End:
     """Where a slur starts or stops."""
 
     index: int
-    time: int
+    time: Fraction
     event: Event
     note: ET.Element
     mark: ET.Element
@@ -28,9 +29,15 @@ def _ends(part: ET.Element) -> list[End]:
         if measure.find("note/notations/slur") is None:
             continue
         for event in edit.read_bar_safely(measure).events:
-            for note in event.notes:
-                found += [End(index, event.onset, event, note, m) for m in note.iter("slur") if m.get("type") in ("start", "stop")]
+            for note in [*event.graces, *event.notes]:
+                found += [End(index, _time(event, note), event, note, m) for m in note.iter("slur") if m.get("type") in ("start", "stop")]
     return found
+
+
+def _time(event: Event, note: ET.Element) -> Fraction:
+    """When a note comes; grace notes one after the other just before theirs."""
+    before = next((len(event.graces) - i for i, g in enumerate(event.graces) if g is note), 0)
+    return event.onset - Fraction(before, 1000)
 
 
 def pairs(part: ET.Element) -> list[tuple[End, End]]:
@@ -72,7 +79,7 @@ def _place(part: ET.Element, note_id: str) -> tuple[int, Event, ET.Element]:
     for index, measure in enumerate(part.findall("measure")):
         if any(n.get("id") == note_id for n in measure.findall("note")):
             for event in edit.read_bar_safely(measure).events:
-                for note in event.notes:
+                for note in [*event.graces, *event.notes]:
                     if note.get("id") == note_id:
                         return index, event, note
     raise EditError("A slur ends in the part it starts in.")
@@ -81,7 +88,7 @@ def _place(part: ET.Element, note_id: str) -> tuple[int, Event, ET.Element]:
 def slur(_: ET.Element, place: Place, value: object) -> str:
     """Take off the slur that starts here or, with the id of another note, put one up to that note."""
     part = place.part
-    mine = [p for p in pairs(part) if p[0].note in place.event.notes]
+    mine = [p for p in pairs(part) if p[0].note in _together(place.event, place.note)]
     selected = place.note.get("id") or ""
     if value is None:
         if not mine:
@@ -91,17 +98,18 @@ def slur(_: ET.Element, place: Place, value: object) -> str:
             _remove(stop.note, stop.mark)
         return selected
     ends = [_place(part, selected), _place(part, str(value))]
-    if any(e.is_rest for _, e, _ in ends):
+    if any(e.is_rest and n in e.notes for _, e, n in ends):
         raise EditError("A slur goes from note to note.")
-    ends.sort(key=lambda e: (e[0], e[1].onset))
-    (first, one, _), (last, two, _) = ends
-    if (first, one.onset) == (last, two.onset):
+    ends.sort(key=lambda e: (e[0], _time(e[1], e[2])))
+    (first, one_event, one_note), (last, two_event, two_note) = ends
+    one, two = _together(one_event, one_note), _together(two_event, two_note)
+    if one == two:
         raise EditError("A slur needs a later note to end on.")
-    if any(a.index == first and a.note in one.notes and b.index == last and b.note in two.notes for a, b in pairs(part)):
+    if any(a.index == first and a.note in one and b.index == last and b.note in two for a, b in pairs(part)):
         raise EditError("These notes have a slur already.")
     paired = {id(m) for p in pairs(part) for m in (p[0].mark, p[1].mark)}
-    for event, kind in ((one, "start"), (two, "stop")):
-        for note in event.notes:  # half of a slur, which isn't drawn
+    for notes, kind in ((one, "start"), (two, "stop")):
+        for note in notes:  # half of a slur, which isn't drawn
             for mark in [m for m in note.iter("slur") if m.get("type") == kind and id(m) not in paired]:
                 _remove(note, mark)
     # Not a number that is used by what it goes over, or by half a slur before or after
@@ -112,9 +120,14 @@ def slur(_: ET.Element, place: Place, value: object) -> str:
     number = next((str(k) for k in range(1, 17) if str(k) not in used), None)
     if number is None:
         raise EditError("There are too many slurs here.")
-    _add(one.notes[0], ET.Element("slur", type="start", number=number))
-    _add(two.notes[0], ET.Element("slur", type="stop", number=number))
+    _add(one[0], ET.Element("slur", type="start", number=number))
+    _add(two[0], ET.Element("slur", type="stop", number=number))
     return selected
+
+
+def _together(event: Event, note: ET.Element) -> list[ET.Element]:
+    """The notes that are played with a note: its chord."""
+    return next((g for g in graces.chords(event.graces) if note in g), event.notes)
 
 
 def starting_in(part: ET.Element, index: int) -> dict[str, str]:
@@ -122,7 +135,7 @@ def starting_in(part: ET.Element, index: int) -> dict[str, str]:
     found = {}
     for start, stop in pairs(part):
         if start.index == index:
-            for note in start.event.notes:
+            for note in _together(start.event, start.note):
                 found[note.get("id") or ""] = stop.note.get("id") or ""
     return found
 
@@ -142,31 +155,44 @@ def _neighbour(part: ET.Element, index: int, event: Event, step: int) -> tuple[i
     return None
 
 
+def _next_note(place: Place, end: End, step: int) -> tuple[int, Fraction, ET.Element] | None:
+    """The note before or after one that goes: grace notes of the same note first."""
+    event = end.event
+    if place.grace:
+        groups = [*graces.chords(event.graces), event.notes]
+        at = next(i for i, g in enumerate(groups) if end.note in g) + step
+        if 0 <= at < len(groups) and not (at == len(groups) - 1 and event.is_rest):
+            return end.index, _time(event, groups[at][0]), groups[at][0]
+    near = _neighbour(place.part, end.index, event, step)
+    return (near[0], Fraction(near[1].onset), near[1].notes[0]) if near else None
+
+
 def make_way(place: Place, whole: bool) -> None:
     """
     Before a note goes, or its whole chord: the slurs that start or stop on it go to the next or last note under them,
     or go as well.
     """
-    if place.event.is_rest:
+    if place.event.is_rest and not place.grace:
         return
-    if len(place.event.notes) > 1 and not whole:
-        other = next(n for n in place.event.notes if n is not place.note)
+    together = _together(place.event, place.note)
+    if len(together) > 1 and not whole:
+        other = next(n for n in together if n is not place.note)
         for mark in list(place.note.iter("slur")):
             _remove(place.note, mark)
             _add(other, mark)
         return
     for start, stop in pairs(place.part):
         for end, far, step in ((start, stop, 1), (stop, start, -1)):
-            if end.note not in place.event.notes:
+            if end.note not in together:
                 continue
-            near = _neighbour(place.part, end.index, end.event, step)
+            near = _next_note(place, end, step)
             _remove(end.note, end.mark)
-            there, limit = (near[0], near[1].onset) if near else None, (far.index, far.time)
+            there, limit = near[:2] if near else None, (far.index, far.time)
             if near and there and (there < limit if step > 0 else there > limit):
-                _add(near[1].notes[0], end.mark)
+                _add(near[2], end.mark)
             else:
                 _remove(far.note, far.mark)
-    for note in place.event.notes:
+    for note in together:
         for mark in list(note.iter("slur")):
             _remove(note, mark)
 

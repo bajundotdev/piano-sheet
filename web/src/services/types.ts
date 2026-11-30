@@ -87,5 +87,7 @@ export interface Rendered {
   noteStaff: Record<string, number>;
   /** Notes that a tie holds on. */
   held?: string[];
+  /** Grace notes. */
+  graces?: string[];
   durationMs: number;
 }

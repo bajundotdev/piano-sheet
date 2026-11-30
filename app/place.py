@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from fractions import Fraction
 from typing import Any
 
-from . import edit, slurs, tuplets
+from . import edit, graces, slurs, tuplets
 from .edit import Bar, EditError, Event, Place
 
 # Sign, line and octave change of the clefs that can be chosen
@@ -206,11 +206,12 @@ def put(
     dots: int = 0,
     voice: int = 1,
     tuplet: int = 0,
+    grace: bool = False,
 ) -> str:
     """
     A note on a staff: onset in quarters from the start of the bar, position in steps from the lowest line. On a note
     of the same voice it becomes part of a chord, on a rest of a tuplet it takes its length. With a tuplet (3 or 2) the
-    first note of a new one is put there. Returns its id.
+    first note of a new one is put there; a grace note is put before the note of that time. Returns its id.
     """
     if kind not in edit.TYPES or dots not in (0, 1, 2) or tuplet not in (0, *tuplets.RATIOS):
         raise EditError("Unknown note value.")
@@ -236,6 +237,8 @@ def put(
     step = edit._STEPS[number]
     name = _voice_of(part, own_staff, voice)
     bar = edit.read_bar(measures[index])
+    if grace:
+        return graces.put(part, index, bar, own_staff, name, at, step, octave)
     alter = _inherited_alter(part, index, bar, own_staff, at, step, octave)
     edit._check_range(step, octave, alter)
     same = [e for e in bar.events if e.key == (own_staff, name)]
@@ -323,6 +326,13 @@ def apply(root: ET.Element, note_id: str, op: str, value: Any = None) -> str:
 
 
 def _apply(root: ET.Element, note_id: str, op: str, value: Any) -> str:
+    here = edit.find(root, note_id, edit.read_bar_safely)
+    if op == "grace":
+        return graces.before(edit.find(root, note_id), value)
+    if here.grace and op != "slur":
+        if op == "delete":
+            slurs.make_way(here, whole=False)
+        return graces.apply(edit.find(root, note_id), op, value)
     action = _OPS.get(op)
     if action is not None:
         return action(root, edit.find(root, note_id), value)
@@ -374,10 +384,14 @@ def _op_voice(_: ET.Element, place: Place, value: Any) -> str:
         event.notes.remove(note)
         for first in event.notes[0].findall("chord"):
             event.notes[0].remove(first)
-        graces: list[ET.Element] = []
+        led: list[ET.Element] = []
     else:
         bar.events.remove(event)
-        graces = event.graces
+        led = event.graces
+        for grace in led:
+            own = grace.find("voice")
+            if own is not None:
+                own.text = name
     for tag in ("chord", "beam"):
         for element in note.findall(tag):
             note.remove(element)
@@ -388,7 +402,7 @@ def _op_voice(_: ET.Element, place: Place, value: Any) -> str:
     if there is not None:
         _join(there, note)
     else:
-        moved = Event(event.onset, event.duration, event.staff, name, [note], graces)
+        moved = Event(event.onset, event.duration, event.staff, name, [note], led)
         _make_room(part, place.index, bar, moved, main=name == main)
         bar.events.append(moved)
         if name == main:
@@ -526,7 +540,7 @@ def _repitch(part: ET.Element, bars: dict[int, Any], change: Any) -> None:
             if not accepts(event.staff, event.onset):
                 continue
             staves.add(event.staff)
-            for note in [*event.graces, *event.notes]:
+            for note in [*event.graces, *event.notes, *event.tail]:
                 pitch = edit._pitch(note)
                 if pitch:
                     edit._set_pitch(note, *change(pitch))

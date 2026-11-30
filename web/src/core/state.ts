@@ -13,6 +13,7 @@ export const state = {
   noteStaff: {} as Record<string, number>,
   /** Notes that a tie holds on, which aren't struck. */
   held: new Set<string>(),
+  graces: new Set<string>(),
   staves: [] as Staff[],
   onTime: new Map<string, number>(),
   offTime: new Map<string, number>(),
