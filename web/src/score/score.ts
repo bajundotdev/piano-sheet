@@ -11,6 +11,7 @@ import { mode } from "../core/layout";
 import { colourInput, loadTints, resetTints, tinted } from "./colours";
 import { go } from "../core/router";
 import { event } from "../core/signal";
+import { status } from "../services/health";
 import { markOpened } from "../services/library";
 import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "../core/music";
 import { pause, pianoSourceText, seekTo, setAudio, showMeasure, showNowPlaying, showTempo, tick, usePiano } from "./player";
@@ -643,13 +644,16 @@ let flash: ReturnType<typeof setTimeout> | undefined;
 /** Sound notes (from the sheet or the keys), light their keys while paused, and set the tuner target. */
 export function hear(entries: { pitch: number; staff?: number }[], seconds = 0.9): void {
   if (!entries.length) return;
-  if (!state.soundfont) {
+  // Until the app has answered it isn't known, so it is tried
+  if (status.get()?.soundfont === false) {
     setStatus("The grand piano SoundFont is still downloading.", "busy");
     return;
   }
   // Several parts together sound as they are mixed; a single part is heard in full
   const mixed = new Set(entries.map((x) => x.staff)).size > 1;
-  void playNotes(entries.map((x) => x.pitch), seconds, mixed ? entries.map((x) => (x.staff ? levelOf(x.staff) : 100)) : []);
+  void playNotes(entries.map((x) => x.pitch), seconds, mixed ? entries.map((x) => (x.staff ? levelOf(x.staff) : 100)) : []).then((ok) => {
+    if (!ok) setStatus("This note couldn't be loaded from the app. Is it running?", "error");
+  });
   if (el.audio.paused) {
     paintKeys(entries.map((x) => ({ pitch: x.pitch, colour: x.staff ? colourVar(x.staff) : undefined })));
     clearTimeout(flash);

@@ -30,6 +30,7 @@ services:
       - "rog-ai:${ROG_TAILSCALE_IP:-100.64.167.48}"
     environment:
       SYNTH_GAIN: ${SYNTH_GAIN:-1.2}
+      WARM_NOTES: ${WARM_NOTES:-1}
       # Point at any other .sf2 dropped into ./soundfonts, e.g. /soundfonts/MyPiano.sf2
       SOUNDFONT: ${SOUNDFONT:-/soundfonts/SalamanderGrandPiano.sf2}
       # Streamlined connection to the ROG laptop NVIDIA GPU AI worker (see .env.example & rog/deploy.sh)

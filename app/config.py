@@ -16,6 +16,8 @@ SYNTH_GAIN = float(os.environ.get("SYNTH_GAIN", "1.2"))
 SAMPLE_RATE = int(os.environ.get("SAMPLE_RATE", "44100"))
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "40"))
 OMR_TIMEOUT_S = int(os.environ.get("OMR_TIMEOUT_S", "900"))
+# Render the sound of every piano key after starting, so that none is late on its first press
+WARM_NOTES = os.environ.get("WARM_NOTES", "0").strip().lower() in {"1", "true", "yes", "on"}
 ANNOTATE_SCANS = os.environ.get("ANNOTATE_SCANS", "1").strip().lower() not in {"0", "false", "no", "off"}
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "").strip()

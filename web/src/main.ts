@@ -9,7 +9,7 @@ import { initMenus } from "./core/menus";
 import { go, initRouter, route } from "./core/router";
 import { playhead } from "./core/playhead";
 import { shownStaff, state } from "./core/state";
-import { audioCtx } from "./score/audition";
+import { audioCtx, initAudio } from "./score/audition";
 import { showChecks } from "./score/check";
 import { editPitch, editRedrawn, initEdit } from "./score/edit";
 import { gameKey, gameRedrawn, initGame, isPlaying } from "./score/game";
@@ -155,6 +155,7 @@ function initCommands(): void {
 
 // ---------- start ----------
 
+initAudio();
 initMenus();
 initTheme();
 initCommands();

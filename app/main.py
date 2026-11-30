@@ -47,6 +47,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     SCORES_DIR.mkdir(parents=True, exist_ok=True)
     NOTES_DIR.mkdir(parents=True, exist_ok=True)
     _sweep_temp_files()
+    if config.WARM_NOTES:
+        threading.Thread(target=_warm_notes, daemon=True, name="warm-notes").start()
     yield
     _sweep_temp_files()
 
@@ -975,6 +977,14 @@ def musicxml(score_id: str, transpose: Transpose = 0) -> FileResponse:
 @app.get("/api/note/{pitch}.wav")
 def note(pitch: Annotated[int, Path_(ge=21, le=108)]) -> FileResponse:
     """One Salamander piano note (A0..C8) for auditioning notes, chords and keys. Rendered once, then cached."""
+    try:
+        wav = _note_wav(pitch)
+    except synth.SynthError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+def _note_wav(pitch: int) -> Path:
     NOTES_DIR.mkdir(parents=True, exist_ok=True)
     wav = NOTES_DIR / f"{pitch}.wav"
     with _lock(f"note:{pitch}"):
@@ -983,11 +993,19 @@ def note(pitch: Annotated[int, Path_(ge=21, le=108)]) -> FileResponse:
             mid.write_bytes(engrave.single_note_midi(pitch))
             try:
                 synth.render_wav(mid, wav)
-            except synth.SynthError as exc:
-                raise HTTPException(503, str(exc)) from exc
             finally:
                 mid.unlink(missing_ok=True)
-    return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    return wav
+
+
+def _warm_notes() -> None:
+    """Render every key ahead, from the middle outwards: one takes about a second, which is long for a key press."""
+    for pitch in sorted(range(21, 109), key=lambda p: abs(p - 60)):
+        try:
+            _note_wav(pitch)
+        except (synth.SynthError, OSError) as exc:
+            log.warning("The piano keys couldn't be prepared: %s", exc)
+            return
 
 
 @app.get("/api/scores/{score_id}/scan")

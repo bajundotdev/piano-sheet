@@ -119,7 +119,7 @@ Open http://localhost:5173; `/api` is proxied to :8000 (set `API_URL` to change 
 
 ## Settings
 
-`ROG_AI_URL` (e.g. `http://rog-ai:8090`), `ROG_AI_TOKEN` (optional bearer token), `WITH_OMR` (default `0` on Mac; `1` bakes CPU `homr` into the Mac image), `ANNOTATE_SCANS` (default `1`), `OLLAMA_URL` / `OLLAMA_MODEL` (optional local VLM annotation grounding), `SYNTH_GAIN` (default `1.2`), `SOUNDFONT` (any `.sf2` in `./soundfonts`), `PORT` (default `8000`).
+`ROG_AI_URL` (e.g. `http://rog-ai:8090`), `ROG_AI_TOKEN` (optional bearer token), `WITH_OMR` (default `0` on Mac; `1` bakes CPU `homr` into the Mac image), `ANNOTATE_SCANS` (default `1`), `OLLAMA_URL` / `OLLAMA_MODEL` (optional local VLM annotation grounding), `SYNTH_GAIN` (default `1.2`), `WARM_NOTES` (default `1`: prepare the sound of every key after starting), `SOUNDFONT` (any `.sf2` in `./soundfonts`), `PORT` (default `8000`).
 
 ## Batch CLI
 
@@ -131,7 +131,7 @@ Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `
 
 ## Tests
 
-The full 510-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
+The full 512-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
 
 ```bash
 docker compose --profile test run --rm --build test

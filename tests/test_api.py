@@ -480,6 +480,32 @@ def test_a_quieter_staff_is_quieter_in_the_audio(client, satb_id):
     assert silent < 0.002 * full
 
 
+def test_every_key_is_prepared_from_the_middle_outwards(monkeypatch, tmp_path):
+    made = []
+    monkeypatch.setattr(main, "NOTES_DIR", tmp_path)
+
+    def render(mid, wav):
+        made.append(int(wav.stem))
+        wav.write_bytes(b"RIFF")
+
+    monkeypatch.setattr(main.synth, "render_wav", render)
+    main._warm_notes()
+    assert len(made) == 88 and made[0] == 60 and set(made) == set(range(21, 109))
+    main._warm_notes()
+    assert len(made) == 88, "what is there isn't made again"
+
+
+def test_preparing_the_keys_gives_up_quietly(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "NOTES_DIR", tmp_path)
+
+    def render(mid, wav):
+        raise synth.SynthError("no SoundFont")
+
+    monkeypatch.setattr(main.synth, "render_wav", render)
+    main._warm_notes()
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.synth
 def test_note_audition(client):
     r = client.get("/api/note/60.wav")
