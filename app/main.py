@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import abc, analysis, barcheck, config, edit, engrave, omr, place, printed, synth
+from . import abc, analysis, barcheck, config, edit, engrave, omr, place, printed, silent, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
@@ -161,6 +161,11 @@ def _read_scan(score_id: str, progress: Callable[[str, int, int], None] | None =
         with _lock(score_id):
             _write_meta(d, {**_meta(d), "error": str(exc)})
         raise HTTPException(422, str(exc)) from exc
+    try:
+        if changed := silent.mend(xml):
+            log.info("Scan %s%s: %d silent bars follow the other parts now", meta["name"], src.suffix, changed)
+    except (ET.ParseError, ValueError, OSError) as exc:
+        log.warning("The silent bars of %s couldn't be checked: %s", meta["name"], exc)
     with _lock(score_id):
         meta = _meta(d)  # it may have been renamed during the reading
         meta.update(format="musicxml", source=xml.name)
