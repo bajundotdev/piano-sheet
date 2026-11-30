@@ -1,0 +1,13 @@
+@layer base {
+  html, body { height: 100%; }
+  body { @apply bg-canvas text-ink font-sans antialiased; overflow: hidden; }
+  :focus-visible { outline: 2px solid var(--color-accent-strong); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; opacity: .4; }
+  .icon { width: 1.2rem; height: 1.2rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .icon.solid { fill: currentColor; stroke: none; }
+  .skip { position: fixed; left: .5rem; top: -4rem; z-index: 90; padding: .5rem 1rem; border-radius: .5rem; background: var(--color-panel); }
+  .skip:focus { top: .5rem; }
+  @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+}

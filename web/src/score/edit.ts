@@ -2,11 +2,14 @@
 // With "Place" on, a click on a staff puts a note there: its height gives the pitch, its place in the bar the beat.
 // The server changes the MusicXML; the sheet is drawn again and the piano is rendered anew when it is next played.
 
-import { api, postJson } from "./api";
-import { el, h, setStatus } from "./dom";
+import { api, postJson } from "../services/api";
+import { el, h, setStatus } from "../core/dom";
+import { register } from "../core/commands";
+import { icon } from "../core/icons";
+import { route } from "../core/router";
 import { hidePrint, printWanted, showPrint, togglePrint } from "./printed";
-import { state } from "./state";
-import type { ScoreInfo, ScoreMeta } from "./types";
+import { state } from "../core/state";
+import type { ScoreInfo, ScoreMeta } from "../services/types";
 
 interface EditState {
   undo: number;
@@ -33,7 +36,7 @@ let selected: string | null = null;
 let counts = { undo: 0, redo: 0 };
 let busy: Promise<unknown> = Promise.resolve();
 let tools: Record<string, HTMLButtonElement> = {};
-let noteLine: HTMLParagraphElement;
+const noteLine = el.editNote;
 const choices: HTMLSelectElement[] = [];
 
 const TYPES = ["whole", "half", "quarter", "eighth", "16th", "32nd"] as const;
@@ -59,6 +62,17 @@ const editable = (meta: ScoreMeta | null): boolean => Boolean(meta && /\.(musicx
 export function editScoreChanged(): void {
   if (on) stop();
   el.editBtn.disabled = !editable(state.meta);
+  el.editBtn.title = el.editBtn.disabled && state.meta ? "Only MusicXML and scans are corrected on the sheet" : "Correct notes (E)";
+}
+
+/** The sheet was drawn again by something else, e.g. at another width. */
+export function editRedrawn(): void {
+  if (on) showSelection();
+}
+
+/** Another screen is shown. */
+export function leaveEdit(): void {
+  if (on) stop();
 }
 
 async function start(): Promise<void> {
@@ -68,8 +82,7 @@ async function start(): Promise<void> {
     const s = await api<EditState>(`/api/scores/${state.id}/edit`, { method: "POST" });
     on = true;
     hooks.plainPitch();
-    el.editBtn.setAttribute("aria-pressed", "true");
-    el.editBar.hidden = false;
+    showMode();
     el.score.classList.add("editing");
     if (s.changed) await hooks.redraw();
     take(s);
@@ -83,12 +96,17 @@ function stop(): void {
   on = false;
   selected = null;
   slurFrom = null;
-  el.editBtn.setAttribute("aria-pressed", "false");
-  el.editBar.hidden = true;
+  showMode();
   el.score.classList.remove("editing", "placing");
   setPlacing(false);
   clearMarks();
   hidePrint();
+}
+
+function showMode(): void {
+  el.editBtn.setAttribute("aria-pressed", String(on));
+  el.viewBtn.setAttribute("aria-pressed", String(!on));
+  for (const part of [el.editBar, el.editHistory, el.editNote]) part.hidden = !on;
 }
 
 async function finish(): Promise<void> {
@@ -546,10 +564,6 @@ function onKey(e: KeyboardEvent): void {
     e.stopImmediatePropagation();
   };
   if (!on) {
-    if ((e.key === "e" || e.key === "E") && !e.metaKey && !e.ctrlKey && !el.editBtn.disabled) {
-      stopHere();
-      void start();
-    }
     return;
   }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
@@ -642,59 +656,67 @@ function choice(op: string, label: string, name: string, options: [string, strin
 function buildBar(): void {
   tools = {};
   const group = (label: string, ...buttons: HTMLElement[]) => {
-    const g = h("div", { class: "edit-group" }, ...buttons);
+    const g = h("div", { class: "edit-group" }, h("span", { class: "edit-label" }, label), ...buttons);
     g.setAttribute("role", "group");
     g.setAttribute("aria-label", label);
     return g;
   };
-  noteLine = h("p", { class: "edit-note" });
-  noteLine.setAttribute("role", "status");
+  const sized = (size: "third" | "full", b: HTMLButtonElement) => {
+    b.dataset.size = size;
+    return b;
+  };
   el.editBar.replaceChildren(
     group("Length",
-      ...TYPES.map((t, i) => tool(t, `${NAMES[i]} (${i + 1})`, noteIcon(i), () => setLength(i))),
-      tool("dot", "Dot (.)", "<b>&middot;</b> dot", setDot),
-      tool("triplet", "Triplet of this note and the next two, or in the time of this note; again to take it off (X)", "Triplet", () => setTuplet(3)),
-      tool("duplet", "Duplet of this note and the next, or in the time of this dotted note; again to take it off (Shift X)", "Duplet", () => setTuplet(2))),
+      ...TYPES.map((t, i) => sized("third", tool(t, `${NAMES[i]} (${i + 1})`, noteIcon(i), () => setLength(i)))),
+      sized("third", tool("dot", "Dot (.)", "<b>&middot;</b>", setDot)),
+      sized("third", tool("triplet", "Triplet of this note and the next two, or in the time of this note; again to take it off (X)", "3", () => setTuplet(3))),
+      sized("third", tool("duplet", "Duplet of this note and the next, or in the time of this dotted note; again to take it off (Shift X)", "2", () => setTuplet(2)))),
     group("Place",
-      tool("place", "Place notes by clicking on a staff (A)", "Place", () => { setPlacing(!placing); showSelection(); }),
+      sized("full", tool("place", "Place notes by clicking on a staff (A)", "Place notes", () => { setPlacing(!placing); showSelection(); })),
       tool("voice1", "Upper voice (V)", "Voice 1", () => setVoice(1)),
       tool("voice2", "Lower voice (V)", "Voice 2", () => setVoice(2))),
     group("Pitch",
+      sized("third", tool("flat", "Flat (B)", "&#9837;", () => change("alter", -1))),
+      sized("third", tool("natural", "Natural (N)", "&#9838;", () => change("alter", 0))),
+      sized("third", tool("sharp", "Sharp (#)", "&#9839;", () => change("alter", 1))),
       tool("step-up", "Up (arrow up)", "&uarr;", () => change("step", 1)),
-      tool("step-down", "Down (arrow down)", "&darr;", () => change("step", -1)),
-      tool("sharp", "Sharp (#)", "&#9839;", () => change("alter", 1)),
-      tool("flat", "Flat (B)", "&#9837;", () => change("alter", -1)),
-      tool("natural", "Natural (N)", "&#9838;", () => change("alter", 0))),
+      tool("step-down", "Down (arrow down)", "&darr;", () => change("step", -1))),
     group("Notes",
+      tool("insert", "Add a note after it (Enter)", "Add", () => change("insert")),
+      tool("delete", "Take it out (Delete)", "Delete", () => change("delete", null, false)),
       tool("rest", "Rest or note (R)", "Rest", () => change("rest")),
       tool("chord", "Another note above, for a chord (C; below with Shift C)", "Chord", () => change("chord", 2)),
+      tool("slur", "Slur: on its first note, then on its last; on the first note of a slur it takes it off (U)", "Slur", slur),
       tool("tie", "Tie to the next note (T)", "Tie", () => change("tie", null, false)),
       tool("tie-all", "Tie every note of the chord (Shift T)", "Tie all", () => change("tie-all", null, false)),
-      tool("slur", "Slur: on its first note, then on its last; on the first note of a slur it takes it off (U)", "Slur", slur),
       tool("beam", "Join the beam with the next note, or split it (J)", "Beam", () => change("beam", null, false)),
-      tool("stem", "Stem to the other side (S)", "Stem", flipStem),
-      tool("insert", "Add a note after it (Enter)", "+ Note", () => change("insert")),
-      tool("delete", "Take it out (Delete)", "Delete", () => change("delete", null, false))),
-    group("History",
-      tool("undo", "Undo (Cmd or Ctrl Z)", "Undo", () => stepHistory("undo")),
-      tool("redo", "Redo (Shift Cmd or Ctrl Z)", "Redo", () => stepHistory("redo")),
-      tool("reset", "This bar back to how it was read", "Reset bar", resetBar)),
+      sized("full", tool("stem", "Stem to the other side (S)", "Turn stem", flipStem))),
     group("From this bar",
       choice("clef", "Clef from this bar on; the notes keep their place on the staff", "Clef", Object.entries(CLEFS)),
       choice("key", "Key of this part from this bar on", "Key", KEYS.map((k, i) => [String(i - 7), `${k} major`]))),
-    noteLine,
-    group("Bars",
+    group("Bar",
+      sized("full", tool("next", "The next bar that doesn't add up", "Next to check", nextToCheck)),
       tool("print", "Show the bar as it is printed (P)", "Print", () => { togglePrint(); showSelection(); }),
-      tool("next", "The next bar that doesn't add up", "Next to check", nextToCheck),
-      tool("done", "Finish correcting (E)", "Done", () => void finish())),
+      tool("reset", "This bar back to how it was read", "Reset", resetBar),
+      sized("full", tool("done", "Finish correcting (E)", "Done", () => void finish()))),
   );
   tools.done?.classList.add("btn-primary");
+  el.editHistory.replaceChildren(
+    tool("undo", "Undo (Cmd or Ctrl Z)", "", () => stepHistory("undo")),
+    tool("redo", "Redo (Shift Cmd or Ctrl Z)", "", () => stepHistory("redo")),
+  );
+  for (const name of ["undo", "redo"]) tools[name]?.append(icon(name));
 }
 
 export function initEdit(h_: Hooks): void {
   hooks = h_;
   buildBar();
-  el.editBtn.addEventListener("click", () => void (on ? finish() : start()));
+  el.editBtn.addEventListener("click", () => void start());
+  el.viewBtn.addEventListener("click", () => void (on && finish()));
+  register({
+    id: "edit", title: "Correct notes, or finish", group: "Score", keys: ["e"],
+    when: () => route.get().screen === "score" && !el.editBtn.disabled, run: () => void start(),
+  });
   el.score.addEventListener("pointerdown", onPointerDown);
   // A finger beside a note drags it; anywhere else it scrolls the page
   el.score.addEventListener("touchstart", (e) => {

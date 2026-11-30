@@ -1,13 +1,13 @@
 // Playback: the <audio> element plays the server-rendered WAV (or the user's recording) and the playhead
 // is mapped back to Verovio's timemap to highlight notes, the current bar, the keys and the falling notes.
 
-import { api } from "./api";
-import { el, h, setStatus, statusIs } from "./dom";
+import { api } from "../services/api";
+import { el, h, setStatus, statusIs } from "../core/dom";
 import { activeKeyList, drawFalling, paintKeys } from "./keyboard";
 import { followKeys } from "./keysize";
 import { initLoop, isLooping, loopJump } from "./loop";
-import { noteName } from "./music";
-import { audibleStaff, labelFor, mixParams, state } from "./state";
+import { noteName } from "../core/music";
+import { audibleStaff, labelFor, mixParams, state } from "../core/state";
 import { setTarget } from "./tuner";
 
 const TEMPO_STEPS = [50, 60, 70, 75, 80, 85, 90, 95, 100, 105, 110, 120, 135, 150, 175];
@@ -265,6 +265,7 @@ export function tick(force = false): void {
   const dur = el.audio.duration || 0;
   el.clock.textContent = `${fmt(el.audio.currentTime)} / ${fmt(dur)}`;
   if (!scrubbing && dur) el.scrub.value = String(Math.round((el.audio.currentTime / dur) * 1000));
+  el.scrub.style.setProperty("--at", `${Number(el.scrub.value) / 10}%`);
   drawFalling(t, audibleStaff);
 
   const idx = entryAt(t);

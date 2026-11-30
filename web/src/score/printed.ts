@@ -1,9 +1,9 @@
 // The bar being corrected as it is printed on the scan, beside the sheet.
 
-import { api } from "./api";
-import { el } from "./dom";
-import { state } from "./state";
-import { store } from "./store";
+import { api } from "../services/api";
+import { el } from "../core/dom";
+import { state } from "../core/state";
+import { store } from "../core/store";
 
 interface System {
   page: number;
@@ -27,7 +27,6 @@ interface Target {
   name: string;
 }
 
-const narrow = matchMedia("(max-width: 767px)");
 const home = el.printed.nextSibling;
 const parent = el.printed.parentElement!;
 
@@ -90,19 +89,25 @@ async function load(): Promise<void> {
   if (showing) draw();
 }
 
-/** In the side panel if it is open, beside the sheet if not, and above it on a phone. */
+/** In rem, how wide the workspace is. */
+const room = (): number => el.frame.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize);
+/** The inspector lies over the sheet below this, so it isn't a place for the print (see sheet.css). */
+const INSPECTOR = 56;
+const COLUMN = 64;
+
+function placeNow(): "strip" | "panel" | "column" {
+  const inspector = !el.sidebar.hidden;
+  return room() < (inspector ? INSPECTOR : COLUMN) ? "strip" : inspector ? "panel" : "column";
+}
+
+/** In the inspector if it is open, beside the sheet if not, and above it where there is little room. */
 function place(): void {
   shown = ""; // moving or hiding it loses where it was scrolled to
-  if (narrow.matches) {
-    el.editBar.after(el.printed);
-    el.printed.dataset.place = "strip";
-  } else if (!el.sidebar.hidden) {
-    el.sidebar.prepend(el.printed);
-    el.printed.dataset.place = "panel";
-  } else {
-    parent.insertBefore(el.printed, home);
-    el.printed.dataset.place = "column";
-  }
+  const to = placeNow();
+  el.printed.dataset.place = to;
+  if (to === "strip") el.strip.append(el.printed);
+  else if (to === "panel") el.sidebar.prepend(el.printed);
+  else parent.insertBefore(el.printed, home);
 }
 
 function say(text: string): void {
@@ -181,7 +186,7 @@ export function initPrinted(): void {
     place();
     draw();
   };
-  narrow.addEventListener("change", again);
+  new ResizeObserver(() => el.printed.dataset.place !== placeNow() && again()).observe(el.frame);
   new MutationObserver(again).observe(el.sidebar, { attributeFilter: ["hidden"] });
   new ResizeObserver(() => showing && draw()).observe(el.printedView);
 }

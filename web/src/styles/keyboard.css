@@ -1,0 +1,57 @@
+/* ---------- keyboard ---------- */
+#keyboard { --key-h: 112px; }
+.falling { display: block; width: 100%; height: var(--fall-h); background: var(--color-canvas); }
+@media (max-height: 30rem) { .falling { display: none; } }
+.keys-box { height: var(--key-h); padding: 0 4px 4px; border-top: 2px solid color-mix(in srgb, var(--color-danger), transparent 30%); }
+.keys-scroll { overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain; scrollbar-width: none; touch-action: pan-x; }
+.keys-scroll::-webkit-scrollbar { display: none; }
+.keys-grip { display: grid; place-items: center; height: 14px; cursor: ns-resize; touch-action: none; user-select: none; }
+.keys-grip span { width: 44px; height: 4px; border-radius: 999px; background: var(--color-line); }
+.keys-grip:hover span, .keys-grip.dragging span { background: var(--color-accent); }
+.keys-pan { position: relative; height: 16px; margin: 0 4px 4px; border-radius: 6px; background: var(--color-raised); cursor: grab; touch-action: none; user-select: none; }
+.keys-pan span { position: absolute; top: 0; bottom: 0; border-radius: inherit; background: var(--color-accent); opacity: .75; }
+@media (any-pointer: coarse) {
+  .keys-grip { height: 28px; }
+  .keys-grip span { width: 64px; height: 6px; }
+  .keys-pan { height: 28px; }
+}
+.keys.swipe { touch-action: pan-x !important; }
+.keys.roomy .w { font-size: 12px; padding-bottom: 6px; }
+.keys.roomy .b { font-size: 10px; padding-bottom: 6px; }
+.keys { position: relative; height: 100%; user-select: none; touch-action: none; }
+.keys .w {
+  position: absolute; top: 0; bottom: 0;
+  border: 1px solid #cfcadd; border-top: 0; border-radius: 0 0 5px 5px;
+  background: linear-gradient(#fff 80%, #f1eff7);
+  display: flex; align-items: flex-end; justify-content: center;
+  font-size: 9px; font-weight: 700; color: #8a85a0; padding-bottom: 3px; line-height: 1;
+}
+.keys .b {
+  position: absolute; top: 0; height: 62%; z-index: 2;
+  border-radius: 0 0 4px 4px; background: linear-gradient(#34303f, #15131b);
+  box-shadow: inset 0 -3px 0 #000a;
+  display: flex; align-items: flex-end; justify-content: center;
+  font-size: 8px; font-weight: 700; color: #d9d4ea; padding-bottom: 3px; line-height: 1;
+}
+.keys .w.c4mark { box-shadow: inset 0 -3px 0 var(--color-accent); }
+.keys .in-range.w { background: linear-gradient(#fff 80%, #ebe5fb); }
+.keys .down { background: var(--color-accent) !important; color: #fff; }
+.keys .down.c1 { background: var(--color-p1) !important; }
+.keys .down.c2 { background: var(--color-p2) !important; }
+.keys .down.c3 { background: var(--color-p3) !important; }
+.keys .down.c4 { background: var(--color-p4) !important; }
+.keys .down.cp { background: var(--color-pp) !important; }
+.keys:not(.labels-all) .b span { display: none; }
+.keys.labels-off span { display: none; }
+
+/* ---------- tuner ---------- */
+.meter { position: relative; height: 8px; border-radius: 999px; background: linear-gradient(90deg, var(--color-danger), var(--color-warm) 35%, var(--color-ok) 50%, var(--color-warm) 65%, var(--color-danger)); opacity: .35; }
+.live .meter { opacity: 1; }
+.meter-needle { position: absolute; top: -4px; left: 50%; width: 3px; height: 16px; margin-left: -1.5px; border-radius: 2px; background: var(--color-ink); transition: left .08s linear; }
+.in-tune .meter-needle { background: var(--color-ok); }
+
+
+/* 52 white keys don't fit a letter each on a narrow screen: keep the C labels only */
+@container workspace (max-width: 48rem) {
+  .keys:not(.labels-all):not(.roomy) .w:not([data-c]) span { display: none; }
+}

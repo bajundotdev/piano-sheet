@@ -1,0 +1,107 @@
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-line px-3 text-sm font-medium text-ink;
+    min-height: var(--touch);
+    &:hover { background: var(--color-raised); }
+  }
+  .btn-primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); &:hover { background: var(--color-accent-strong); border-color: var(--color-accent-strong); } }
+  [data-theme="dark"] .btn-primary:hover { background: #8f70e6; border-color: #8f70e6; }
+  .btn-danger { border-color: var(--color-danger); color: var(--color-danger); }
+  .btn-lg { min-height: 3.25rem; padding-inline: 1.35rem; font-size: 1.0625rem; border-radius: .75rem; }
+
+  /* A quiet icon button */
+  .ghost-btn {
+    @apply inline-grid shrink-0 place-items-center rounded-lg text-ink;
+    width: var(--touch); height: var(--touch);
+    &:hover:not(:disabled) { background: var(--color-raised); }
+    &[aria-pressed="true"] { color: var(--color-accent-strong); background: var(--color-accent-soft); }
+  }
+  /* An icon with a name where there is room for it */
+  .tool-btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-raised px-2.5 text-sm font-medium;
+    min-height: var(--touch); min-width: var(--touch);
+    &:hover:not(:disabled) { background: color-mix(in srgb, var(--color-raised), var(--color-ink) 8%); }
+    &[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--color-accent); color: var(--color-accent-strong); }
+  }
+  .segmented { @apply inline-flex shrink-0 rounded-full bg-raised p-1; }
+  .segment {
+    @apply inline-flex items-center gap-2 rounded-full px-3 text-sm font-medium text-ink-soft;
+    min-height: calc(var(--touch) - .25rem);
+    &:hover:not(:disabled) { color: var(--color-ink); }
+    &[aria-pressed="true"] { background: var(--color-accent); color: var(--color-on-accent); }
+  }
+
+  .menu {
+    @apply m-0 min-w-56 rounded-xl border border-line bg-panel p-1.5 text-sm text-ink;
+    position: fixed; inset: auto; max-width: calc(100vw - 1rem); max-height: min(80dvh, 44rem); overflow-y: auto;
+    box-shadow: 0 16px 40px rgb(0 0 0 / .28);
+  }
+  .menu-item {
+    @apply flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left;
+    &:hover, &:focus-visible { background: var(--color-raised); }
+  }
+  div.menu-item:hover { background: none; }
+  .menu-label { @apply px-3 pt-2 pb-1 text-xs font-medium text-ink-soft; }
+  .menu hr { @apply my-1 border-line; }
+
+  .field-label { @apply text-xs font-medium text-ink-soft; }
+  .select, .input { @apply h-9 w-full rounded-lg border border-line bg-panel px-2.5 text-sm text-ink; }
+  .chip {
+    @apply inline-flex h-8 items-center rounded-full border border-line px-3 text-sm font-medium text-ink;
+    &:hover { border-color: var(--color-accent); }
+    &[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent-soft); color: var(--color-accent-strong); }
+  }
+  .card { @apply rounded-xl border border-line p-4; }
+  .card-list { @apply divide-y divide-line p-0; }
+  .dot { @apply size-2 shrink-0 rounded-full; background: var(--color-ink-soft); }
+  .dot[data-tone="ok"] { background: var(--color-ok); }
+  .dot[data-tone="warm"] { background: var(--color-warm); }
+
+  .tabs { @apply flex min-w-0 flex-1 gap-1 overflow-x-auto; scrollbar-width: none; }
+  .tab {
+    @apply shrink-0 rounded-lg px-3 text-sm font-medium text-ink-soft;
+    min-height: var(--touch);
+    &:hover { color: var(--color-ink); }
+    &[aria-selected="true"] { background: var(--color-raised); color: var(--color-ink); }
+  }
+
+  .switch { @apply relative inline-flex h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full transition-colors; background: color-mix(in srgb, var(--color-line), var(--color-ink) 18%); }
+  .switch:checked { background: var(--color-accent); }
+  .switch:disabled { cursor: default; opacity: .45; }
+  .switch::after { content: ""; @apply absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow transition-transform; }
+  .switch:checked::after { transform: translateX(16px); }
+
+  .annotation-pill { @apply inline-flex items-center rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent-strong transition-opacity; }
+
+  .dialog {
+    @apply m-auto grid w-[min(28rem,calc(100vw-2rem))] gap-4 rounded-2xl border border-line bg-panel p-5 text-ink;
+    &:not([open]) { display: none; }
+    &::backdrop { background: rgb(0 0 0 / .55); }
+  }
+  .dialog-title { @apply text-lg font-semibold; }
+  .dialog-buttons { @apply flex justify-end gap-2; }
+  .keys-table { @apply grid gap-x-8 gap-y-1 text-sm; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); max-height: 65dvh; overflow-y: auto; }
+  .keys-group { @apply text-xs font-medium text-ink-soft; grid-column: 1 / -1; padding-top: .5rem; }
+  .keys-row { @apply flex items-baseline justify-between gap-3 py-1; }
+  .keys-row kbd { @apply shrink-0 rounded-md bg-raised px-1.5 py-0.5 font-sans text-xs; }
+}
+
+.status {
+  position: relative; z-index: 25; justify-self: center; align-self: start; max-width: min(34rem, calc(100% - 2rem));
+  margin-top: .6rem; margin-bottom: -2.6rem; padding: .35rem .9rem; border-radius: 999px; font-size: .8125rem; font-weight: 500;
+  background: var(--color-panel); border: 1px solid var(--color-line); box-shadow: 0 6px 20px rgb(0 0 0 / .18);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.status-busy { color: var(--color-ink); }
+.status-busy::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .5rem; border-radius: 50%; background: var(--color-accent); animation: pulse 1.2s infinite; }
+.status-error { color: var(--color-danger); white-space: normal; border-radius: .9rem; }
+.status-ok { color: var(--color-accent-strong); }
+@keyframes pulse { 50% { opacity: .3; } }
+
+.scans { max-height: 40dvh; overflow-y: auto; background: var(--color-panel); border-bottom: 1px solid var(--color-line); }
+.scan-card { padding: .5rem 1rem; }
+.scan-card + .scan-card { border-top: 1px solid var(--color-line); }
+.scan-line { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; min-height: 2rem; margin-bottom: .35rem; }
+.scan-bar { height: 6px; overflow: hidden; border-radius: 999px; background: var(--color-accent-soft); }
+.scan-fill { height: 100%; border-radius: inherit; background: var(--color-accent); transition: width .6s linear; }
+.scan-fill.done { background: var(--color-ok); }

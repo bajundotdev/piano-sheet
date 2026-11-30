@@ -1,9 +1,9 @@
 // The 88-key keyboard (A0..C8) and the falling-notes lane above it, which share one geometry.
 
-import { el } from "./dom";
-import { isBlack, keyLetter, noteName, octave, pc } from "./music";
-import { audibleStaff, state } from "./state";
-import type { PartColour } from "./types";
+import { el } from "../core/dom";
+import { isBlack, keyLetter, noteName, octave, pc } from "../core/music";
+import { audibleStaff, state } from "../core/state";
+import type { PartColour } from "../services/types";
 
 const LOW = 21;
 const HIGH = 108;

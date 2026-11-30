@@ -1,9 +1,11 @@
 // Loop a passage. The range is kept as bars in playing order (a repeated bar is there twice), so it stays put when
 // the tempo, the key or the Expressive switch changes every time in the score.
 
-import { el, h, setStatus } from "./dom";
-import { state } from "./state";
-import { store } from "./store";
+import { register } from "../core/commands";
+import { route } from "../core/router";
+import { el, h, setStatus } from "../core/dom";
+import { state } from "../core/state";
+import { store } from "../core/store";
 
 /** A bar each time it is played. */
 interface Played {
@@ -274,10 +276,11 @@ export function initLoop(seekTo: (ms: number) => void): void {
   el.audio.addEventListener("loadedmetadata", draw);
   addEventListener("keydown", (e) => {
     if (e.key === "Escape" && choosing) stopChoosing();
-    if ((e.target as Element).closest("textarea, input, select, [contenteditable]") || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (!played.length) return;
-    if (e.key === "l" || e.key === "L") turn(!on);
-    else if (e.key === "[") setStart(current());
-    else if (e.key === "]") setEnd(current());
   });
+  const when = () => played.length > 0 && route.get().screen === "score";
+  register(
+    { id: "loop", title: "Loop on or off", group: "Playback", keys: ["l"], when, run: () => turn(!on) },
+    { id: "loop-start", title: "Loop from this bar", group: "Playback", keys: ["["], when, run: () => setStart(current()) },
+    { id: "loop-end", title: "Loop to this bar", group: "Playback", keys: ["]"], when, run: () => setEnd(current()) },
+  );
 }

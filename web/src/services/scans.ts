@@ -5,8 +5,9 @@
 // app restarts, is sent again. The upload key makes that safe, since the server answers a known key with its job.
 
 import { ApiError, api } from "./api";
-import { el, h, setStatus } from "./dom";
-import { state } from "./state";
+import { el, h, setStatus } from "../core/dom";
+import { state } from "../core/state";
+import { libraryChanged, refreshLibrary } from "./library";
 import type { ScoreMeta } from "./types";
 
 interface Job {
@@ -108,11 +109,11 @@ let openScore: (meta: ScoreMeta) => Promise<void> = async () => {};
 let timer: ReturnType<typeof setTimeout> | undefined;
 let polling = false;
 let offline = false;
+let running = "";
 
 export function initScans(open: (meta: ScoreMeta) => Promise<void>): void {
   openScore = open;
-  // Keep the phone's side panel below the strip
-  new ResizeObserver(() => document.documentElement.style.setProperty("--top-h", `${el.top.offsetHeight}px`)).observe(el.top);
+  libraryChanged.on(refreshScans);
   document.addEventListener("visibilitychange", () => document.hidden || void poll());
   void poll();
 }
@@ -209,6 +210,10 @@ async function poll(): Promise<void> {
     polling = false;
     draw();
     schedule();
+    // The list of saved scores says which are being read
+    const now = [...jobs.values()].map((j) => `${j.scoreId}${j.status}`).join();
+    if (now !== running) void refreshLibrary();
+    running = now;
   }
 }
 
@@ -288,8 +293,8 @@ function makeCard(key: string): Card {
     else if (j?.status === "error") void readAgain(j.scoreId).catch((e: Error) => setStatus(e.message, "error"));
   });
   close.addEventListener("click", () => dismiss(key));
-  const root = h("li", { class: "px-3 py-2 sm:px-4" },
-    h("div", { class: "mb-1.5 flex min-h-8 items-center gap-3" }, name, stage, percent, open_, close), bar);
+  const root = h("li", { class: "scan-card" },
+    h("div", { class: "scan-line" }, name, stage, percent, open_, close), bar);
   return { root, name, stage, percent, bar, fill, open: open_, close };
 }
 

@@ -1,0 +1,26 @@
+.home { overflow-y: auto; background: var(--color-canvas); }
+.home-inner { display: grid; align-content: center; justify-items: center; gap: clamp(1.25rem, 3.5vh, 2.25rem); min-height: 100%; width: min(100%, 48rem); margin-inline: auto; padding: clamp(1.5rem, 6vh, 4rem) var(--page); }
+.home-title { font-size: clamp(1.6rem, 1.1rem + 2.2vw, 2.6rem); font-weight: 600; letter-spacing: -.03em; line-height: 1.1; text-align: center; text-wrap: balance; }
+.drop-card { width: 100%; padding: clamp(.75rem, 2vw, 1.75rem); border-radius: 1.5rem; background: var(--color-panel); border: 1px solid var(--color-line); }
+.drop {
+  display: grid; justify-items: center; gap: .4rem; padding: clamp(1.75rem, 6vh, 3.5rem) 1rem; border-radius: 1rem; border: 1.5px dashed color-mix(in srgb, var(--color-line), var(--color-ink) 22%); text-align: center; cursor: pointer;
+  background: var(--color-canvas);
+  transition: border-color .15s;
+}
+.drop:hover, .drop:focus-within, .drop.over { border-color: var(--color-accent); }
+.drop-lead { font-size: 1.0625rem; font-weight: 600; }
+.drop-kinds { color: var(--color-ink-soft); font-size: .9375rem; margin-bottom: .9rem; }
+/* The button stands on a staff */
+.drop-call { width: 100%; padding-block: 1rem; background: repeating-linear-gradient(to bottom, transparent 0 13px, var(--color-line) 13px 14px) center / 100% 70px no-repeat; }
+.drop .btn { box-shadow: 0 0 0 8px var(--color-canvas); }
+.drop:focus-within .btn { outline: 2px solid var(--color-accent-strong); outline-offset: 3px; }
+.drop-note { padding-top: .9rem; text-align: center; font-size: .8125rem; color: var(--color-ink-soft); }
+.ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 1rem; width: 100%; }
+.way { display: grid; grid-template-columns: auto 1fr; column-gap: 1rem; align-items: center; padding: 1.1rem; border-radius: 1.1rem; background: var(--color-panel); border: 1px solid var(--color-line); text-align: left; cursor: pointer; &:hover, &:focus-within { border-color: var(--color-accent); } }
+.way-icon { grid-row: span 2; display: grid; place-items: center; width: 2.9rem; height: 2.9rem; border-radius: .8rem; background: var(--color-canvas); border: 1px solid var(--color-line); }
+.way-name { font-weight: 600; align-self: end; }
+.way-text { font-size: .8125rem; color: var(--color-ink-soft); align-self: start; }
+@container workspace (min-width: 44rem) {
+  .way { grid-template-columns: 1fr; gap: .2rem; }
+  .way-icon { grid-row: auto; margin-bottom: .6rem; }
+}

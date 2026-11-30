@@ -1,8 +1,8 @@
 // Bars of a scan that don't add up: listed in the Parts tab and outlined on the sheet.
 
-import { el, h } from "./dom";
+import { el, h } from "../core/dom";
 import { boxOf } from "./loop";
-import { state } from "./state";
+import { state } from "../core/state";
 
 let bands: HTMLElement[] = [];
 

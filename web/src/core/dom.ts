@@ -7,22 +7,49 @@ function byId<T extends HTMLElement>(id: string): T {
 }
 
 export const el = {
-  top: byId<HTMLDivElement>("top"),
+  frame: byId<HTMLDivElement>("screens"),
+  rail: byId<HTMLElement>("rail"),
+  railScrim: byId<HTMLDivElement>("rail-scrim"),
+  railClose: byId<HTMLButtonElement>("rail-close"),
+  railNew: byId<HTMLAnchorElement>("rail-new"),
+  railSearch: byId<HTMLButtonElement>("rail-search"),
+  railKeys: byId<HTMLButtonElement>("rail-keys"),
+  railDot: byId<HTMLSpanElement>("rail-dot"),
+  railEngine: byId<HTMLDivElement>("rail-engine"),
+  railEngineText: byId<HTMLSpanElement>("rail-engine-text"),
+  recents: byId<HTMLUListElement>("recents"),
+  recentsBox: byId<HTMLDivElement>("recents-box"),
+
+  homeTitle: byId<HTMLHeadingElement>("home-title"),
+  drop: byId<HTMLLabelElement>("drop"),
+  file: byId<HTMLInputElement>("file"),
+  photo: byId<HTMLInputElement>("photo"),
+  newAbc: byId<HTMLButtonElement>("new-abc"),
+  sampleList: byId<HTMLDivElement>("sample-list"),
+
+  find: byId<HTMLInputElement>("find"),
+  kind: byId<HTMLSelectElement>("kind"),
+  sort: byId<HTMLSelectElement>("sort"),
+  asGrid: byId<HTMLButtonElement>("as-grid"),
+  asList: byId<HTMLButtonElement>("as-list"),
+  cards: byId<HTMLUListElement>("cards"),
+  projectsCount: byId<HTMLParagraphElement>("projects-count"),
+  projectsEmpty: byId<HTMLParagraphElement>("projects-empty"),
+
+  viewBtn: byId<HTMLButtonElement>("view-btn"),
+  editHistory: byId<HTMLDivElement>("edit-history"),
+  editNote: byId<HTMLParagraphElement>("edit-note"),
+  mixerBtn: byId<HTMLButtonElement>("mixer-btn"),
+  keyText: byId<HTMLSpanElement>("key-text"),
+  sidebarClose: byId<HTMLButtonElement>("sidebar-close"),
+  fullBtn: byId<HTMLButtonElement>("full-btn"),
+  strip: byId<HTMLDivElement>("strip"),
+
   resetVolumes: byId<HTMLButtonElement>("reset-volumes"),
   scans: byId<HTMLUListElement>("scans"),
   title: byId<HTMLHeadingElement>("title"),
   facts: byId<HTMLParagraphElement>("facts"),
   status: byId<HTMLParagraphElement>("status"),
-  file: byId<HTMLInputElement>("file"),
-  newAbc: byId<HTMLButtonElement>("new-abc"),
-  sampleList: byId<HTMLDivElement>("sample-list"),
-  emptySamples: byId<HTMLDivElement>("empty-samples"),
-  savedMenu: byId<HTMLDivElement>("menu-saved"),
-  savedSearch: byId<HTMLInputElement>("saved-search"),
-  savedNote: byId<HTMLParagraphElement>("saved-note"),
-  savedList: byId<HTMLDivElement>("saved-list"),
-  emptySaved: byId<HTMLDivElement>("empty-saved"),
-  emptySavedBox: byId<HTMLDivElement>("empty-saved-box"),
   exportBtn: byId<HTMLButtonElement>("export-btn"),
   exportList: byId<HTMLDivElement>("export-list"),
   themeBtn: byId<HTMLButtonElement>("theme-btn"),
@@ -42,7 +69,6 @@ export const el = {
 
   desk: byId<HTMLElement>("desk"),
   score: byId<HTMLDivElement>("score"),
-  empty: byId<HTMLDivElement>("empty"),
   zoomIn: byId<HTMLButtonElement>("zoom-in"),
   zoomOut: byId<HTMLButtonElement>("zoom-out"),
   follow: byId<HTMLInputElement>("follow"),
@@ -143,11 +169,16 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 
 export type StatusKind = "" | "busy" | "error" | "ok";
 
+let fade: ReturnType<typeof setTimeout> | undefined;
+
 export function setStatus(msg: string, kind: StatusKind = ""): void {
+  clearTimeout(fade);
   el.status.textContent = msg;
-  el.status.className = `hidden max-w-xs truncate rounded-full px-3 py-1 text-xs font-semibold sm:block ${kind ? `status-${kind}` : "text-ink-soft"}`;
+  el.status.className = `status ${kind ? `status-${kind}` : ""}`;
   el.status.hidden = !msg;
   el.status.title = msg;
+  // Good news leaves by itself, an error after there was time to read it
+  if (msg && kind !== "busy") fade = setTimeout(() => setStatus(""), kind === "error" ? 9000 : 3500);
 }
 
 export const statusIs = (kind: StatusKind, text?: string): boolean =>

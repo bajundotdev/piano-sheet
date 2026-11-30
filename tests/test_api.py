@@ -289,6 +289,18 @@ def test_midi_download(client, satb_id):
     assert len(midi_of(r).tracks) == 5
 
 
+def test_thumbnail_is_the_first_page_and_follows_edits(client, satb_id):
+    r = client.get(f"/api/scores/{satb_id}/thumb.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    assert "default-src 'none'" in r.headers["content-security-policy"]
+    assert b"<svg" in r.content and b"<script" not in r.content
+    again = client.get(f"/api/scores/{satb_id}/thumb.svg", headers={"If-None-Match": r.headers["etag"]})
+    assert again.headers["etag"] == r.headers["etag"]
+    client.put(f"/api/scores/{satb_id}/text", json={"text": SATB.replace("M:", "M:3/4%", 1) + "\nw: la", "format": "abc", "name": "x"})
+    assert not (main.SCORES_DIR / satb_id / "cache_thumb.svg").exists()
+    assert client.get(f"/api/scores/{'0' * 32}/thumb.svg").status_code == 404
+
+
 def test_midi_mute(client, satb_id):
     mid = midi_of(client.get(f"/api/scores/{satb_id}/score.mid", params={"mute": "3,4"}))
     sounding = [any(m.type == "note_on" and m.velocity for m in t) for t in mid.tracks]

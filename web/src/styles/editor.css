@@ -1,0 +1,38 @@
+/* The palette of the editor: a column beside the sheet, or a row under it. */
+
+.palette { grid-area: 2 / 1 / 4 / 2; display: flex; flex-direction: column; gap: .5rem; width: 9.5rem; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .6rem; background: var(--color-panel); border-right: 1px solid var(--color-line); scrollbar-width: thin; }
+.edit-group { display: grid; grid-template-columns: repeat(6, 1fr); gap: .3rem; padding-bottom: .55rem; border-bottom: 1px solid var(--color-line); }
+.edit-group:last-child { border-bottom: 0; }
+.edit-label { grid-column: 1 / -1; font-size: .6875rem; font-weight: 500; color: var(--color-ink-soft); }
+.edit-tool {
+  @apply inline-flex items-center justify-center rounded-lg bg-raised px-1.5 text-[13px] font-medium text-ink;
+  grid-column: span 3; min-width: 0; min-height: var(--touch); white-space: nowrap;
+  &[data-size="third"] { grid-column: span 2; }
+  &[data-size="full"] { grid-column: 1 / -1; }
+  &:hover:not(:disabled) { background: color-mix(in srgb, var(--color-raised), var(--color-ink) 9%); }
+  &[aria-pressed="true"] { background: var(--color-accent); color: var(--color-on-accent); }
+  &.btn-primary { background: var(--color-accent); color: var(--color-on-accent); }
+  & svg { height: 22px; width: auto; }
+}
+.top-right .edit-tool { background: none; min-width: var(--touch); padding: 0; & svg { width: 1.2rem; height: 1.2rem; } &:hover:not(:disabled) { background: var(--color-raised); } }
+.printed .edit-tool { padding-inline: .6rem; min-height: 2rem; }
+.edit-choice { grid-column: 1 / -1; justify-content: flex-start; background: var(--color-raised); }
+.edit-note { min-width: 0; padding-inline: .6rem; font-size: .8125rem; color: var(--color-ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edit-note[data-bad] { color: var(--color-danger); font-weight: 600; white-space: normal; }
+@container workspace (max-width: 56rem) {
+  .palette { grid-area: 3 / 1 / 4 / -1; flex-direction: row; width: auto; overflow: auto hidden; padding: .4rem .5rem; border-right: 0; border-top: 1px solid var(--color-line); scrollbar-width: none; overscroll-behavior-x: contain; }
+  .edit-group { display: flex; flex: none; padding: 0 .5rem 0 0; border-bottom: 0; border-right: 1px solid var(--color-line); }
+  .edit-group:last-child { border-right: 0; }
+  .edit-label { display: none; }
+  .edit-tool { flex: none; min-width: var(--touch); padding-inline: .55rem; }
+  .edit-choice { max-width: 6.5rem; }
+}
+/* A phone zooms in the settings */
+@container workspace (max-width: 44rem) { .viewbar:has(.edit-note:not([hidden])) > :not(.edit-note) { display: none; } }
+
+#score.placing .page { cursor: crosshair; }
+#score.editing g.note, #score.editing g.rest, #score.editing g.mRest { cursor: pointer; touch-action: none; }
+.page .edit-selected, .page .edit-selected * { fill: var(--color-danger) !important; stroke: var(--color-danger); color: var(--color-danger); }
+.page .edit-from, .page .edit-from * { fill: var(--color-accent) !important; stroke: var(--color-accent); color: var(--color-accent); }
+.edit-ghost { position: absolute; z-index: 3; width: 14px; height: 10px; border-radius: 50%; background: var(--color-danger); opacity: .55; pointer-events: none; transform: translate(-50%, -50%) rotate(-20deg); }
+

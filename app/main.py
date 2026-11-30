@@ -757,6 +757,21 @@ def render(
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.get("/api/scores/{score_id}/thumb.svg")
+def thumbnail(score_id: str) -> FileResponse:
+    """The first page, for the list of projects. Opened as a picture, so nothing in it can run."""
+    d = _score_dir(score_id)
+    kept = d / "cache_thumb.svg"
+    with _lock(score_id):
+        if not kept.exists():
+            try:
+                _write_bytes_atomic(kept, engrave.first_page(_notation(d)).encode("utf-8"))
+            except engrave.EngraveError as exc:
+                raise HTTPException(422, str(exc)) from exc
+    headers = {"Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"}
+    return FileResponse(kept, media_type="image/svg+xml", headers=headers)
+
+
 @app.get("/api/scores/{score_id}/info")
 def info(score_id: str) -> dict[str, Any]:
     d = _score_dir(score_id)

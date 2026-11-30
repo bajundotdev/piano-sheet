@@ -1,8 +1,8 @@
 // Sing-along tuner: YIN pitch detection on the microphone against the target note.
 
 import { audioCtx } from "./audition";
-import { el, setStatus } from "./dom";
-import { midiHz, noteName } from "./music";
+import { el, setStatus } from "../core/dom";
+import { midiHz, noteName } from "../core/music";
 
 let target: number | null = null;
 let starting = false;

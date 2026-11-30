@@ -1,0 +1,98 @@
+// What is around the sheet: the inspector and its tabs, the piano roll, full screen.
+
+import { el } from "../core/dom";
+import { inspectorOpen, setInspector } from "../core/layout";
+import { store } from "../core/store";
+import { setFalling, setKeyLabels } from "../score/keyboard";
+
+type Labels = "white" | "all" | "off";
+
+export function selectTab(name: string, remember = true): void {
+  const target = el.tabs.querySelector<HTMLElement>(`[role=tab][data-tab="${name}"]`);
+  const active = target && !target.hidden ? name : "parts";
+  for (const t of el.tabs.querySelectorAll<HTMLElement>("[role=tab]")) {
+    const on = t.dataset.tab === active;
+    t.setAttribute("aria-selected", String(on));
+    t.tabIndex = on ? 0 : -1;
+  }
+  for (const p of el.sidebar.querySelectorAll<HTMLElement>("[role=tabpanel]")) p.hidden = p.dataset.panel !== active;
+  if (remember) store.set("tab", active);
+}
+
+export function showTab(name: string): void {
+  setInspector(true);
+  selectTab(name);
+}
+
+function initInspector(): void {
+  inspectorOpen.watch((open) => {
+    el.sidebar.hidden = !open;
+    el.sidebarBtn.setAttribute("aria-pressed", String(open));
+  });
+  el.sidebarBtn.addEventListener("click", () => setInspector(!inspectorOpen.get()));
+  el.sidebarClose.addEventListener("click", () => setInspector(false));
+  el.mixerBtn.addEventListener("click", () => {
+    const there = inspectorOpen.get() && document.getElementById("tab-parts")?.getAttribute("aria-selected") === "true";
+    if (there) setInspector(false);
+    else showTab("parts");
+  });
+  el.tabs.addEventListener("click", (e) => {
+    const t = (e.target as Element).closest<HTMLElement>("[role=tab]");
+    if (t?.dataset.tab) selectTab(t.dataset.tab);
+  });
+  el.tabs.addEventListener("keydown", (e) => {
+    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+    const tabs = [...el.tabs.querySelectorAll<HTMLElement>("[role=tab]:not([hidden])")];
+    if (!tabs.length) return;
+    e.preventDefault();
+    const i = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
+    const next = tabs[e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+    if (next?.dataset.tab) {
+      selectTab(next.dataset.tab);
+      next.focus();
+    }
+  });
+  selectTab(store.get("tab") ?? "parts", false);
+}
+
+export function showKeys(on: boolean): void {
+  el.keyboard.hidden = !on;
+  el.keysBtn.setAttribute("aria-pressed", String(on));
+  store.set("keys", on ? "1" : "0");
+  if (on) setFalling(document.querySelector<HTMLInputElement>(".view-falling")?.checked ?? true);
+}
+
+function initRoll(): void {
+  const labels = (store.get("keyLabels") as Labels | null) ?? "white";
+  const falling = store.get("falling") !== "0";
+  setKeyLabels(labels);
+  setFalling(falling);
+  for (const s of document.querySelectorAll<HTMLSelectElement>(".view-labels")) {
+    s.value = labels;
+    s.addEventListener("change", () => {
+      setKeyLabels(s.value as Labels);
+      store.set("keyLabels", s.value);
+    });
+  }
+  for (const c of document.querySelectorAll<HTMLInputElement>(".view-falling")) {
+    c.checked = falling;
+    c.addEventListener("change", () => {
+      setFalling(c.checked);
+      store.set("falling", c.checked ? "1" : "0");
+    });
+  }
+  showKeys(store.get("keys") !== "0");
+  el.keysBtn.addEventListener("click", () => showKeys(el.keyboard.hidden === true));
+}
+
+export function toggleFullScreen(): void {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void document.documentElement.requestFullscreen?.().catch(() => undefined);
+}
+
+export function initScoreShell(): void {
+  initInspector();
+  initRoll();
+  el.fullBtn.hidden = !document.fullscreenEnabled;
+  el.fullBtn.addEventListener("click", toggleFullScreen);
+}

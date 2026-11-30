@@ -1,0 +1,56 @@
+/* Colours, type and spacing. Everything else is built from these. */
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+@theme {
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+
+  /* Lavender practice-room palette */
+  --color-canvas: #f3f1f9;   /* behind everything */
+  --color-panel: #ffffff;    /* rail, bars, panels */
+  --color-raised: #efecf8;   /* what stands out on a panel */
+  --color-line: #e4e0f0;
+  --color-ink: #24212f;
+  --color-ink-soft: #6b6780;
+  --color-accent: #7c5cd6;
+  --color-accent-strong: #5f3fc0;
+  --color-accent-soft: #ece6fb;
+  --color-on-accent: #ffffff;
+  --color-warm: #ec9a2e;
+  --color-danger: #c2364f;
+  --color-ok: #1d8f72;
+
+  /* Part colours: 1 = violet (soprano / right hand), 2 = amber (alto / left hand), 3 = teal, 4 = rose, p = piano */
+  --color-p1: #7c5cd6;
+  --color-p2: #e08a1e;
+  --color-p3: #16917f;
+  --color-p4: #d2456b;
+  --color-pp: #5d6290;
+
+  --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@layer theme {
+  :root {
+    color-scheme: light;
+    --rail: 17rem;
+    --rail-mini: 4.25rem;
+    --gap: clamp(0.5rem, 0.35rem + 0.5vw, 1rem);
+    --page: clamp(1rem, 0.5rem + 2.4vw, 3rem);
+    --touch: 2.25rem;
+    --fall-h: clamp(4rem, 17dvh, 12rem);
+  }
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --color-canvas: #16141e;
+    --color-panel: #201d2b;
+    --color-raised: #2c2839;
+    --color-line: #332f43;
+    --color-ink: #ece9f6;
+    --color-ink-soft: #a6a1bb;
+    --color-accent: #a68bf0;
+    --color-accent-strong: #c2adff;
+    --color-accent-soft: #2f2747;
+  }
+  @media (any-pointer: coarse) { :root { --touch: 2.75rem; } }
+}

@@ -1,4 +1,4 @@
-import type { AiWorkerStatus, PartColour, ScoreInfo, ScoreMeta, Staff, TimemapEntry } from "./types";
+import type { AiWorkerStatus, PartColour, ScoreInfo, ScoreMeta, Staff, TimemapEntry } from "../services/types";
 
 export const state = {
   id: null as string | null,

@@ -219,6 +219,17 @@ def engrave(
     }
 
 
+def first_page(path: Path) -> str:
+    """The first page as a picture: an A4 sheet with the music as small as it is printed."""
+    tk = _toolkit(
+        {"pageWidth": 2100, "pageHeight": 2970, "scale": 30, "breaks": "auto", "svgViewBox": True, "footer": "none", "header": "auto"}
+    )
+    _load(tk, path)
+    if not tk.getPageCount():
+        raise EngraveError("There is nothing to draw.")
+    return tk.renderToSVG(1)
+
+
 REVERB_SEND = 40  # CC91 send into FluidSynth's recital-hall reverb
 TAIL_BEATS = 2.5  # keep MIDI running past final note-off so acoustic piano decay isn't clipped
 

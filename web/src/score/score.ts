@@ -1,19 +1,22 @@
 // Opening, engraving and arranging a score: render, parts mixer, clefs, key, info and exports.
 
-import { api } from "./api";
+import { api } from "../services/api";
 import { playNotes } from "./audition";
-import { el, h, setStatus, statusIs } from "./dom";
+import { el, h, setStatus, statusIs } from "../core/dom";
 import { activeKeyList, markRange, paintKeys } from "./keyboard";
 import { showChecks } from "./check";
 import { editScoreChanged } from "./edit";
 import { refreshLoop } from "./loop";
-import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "./music";
+import { go } from "../core/router";
+import { event } from "../core/signal";
+import { markOpened } from "../services/library";
+import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "../core/music";
 import { pause, pianoSourceText, seekTo, setAudio, showMeasure, showNowPlaying, showTempo, tick, usePiano } from "./player";
 import {
   assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, levelOf, mixParams, state, switchedOn,
-} from "./state";
+} from "../core/state";
 import { setTarget } from "./tuner";
-import type { Rendered, ScoreInfo, ScoreMeta, TimemapEntry } from "./types";
+import type { Rendered, ScoreInfo, ScoreMeta, TimemapEntry } from "../services/types";
 
 const debounce = <A extends unknown[]>(fn: (...a: A) => void, ms: number) => {
   let t: ReturnType<typeof setTimeout> | undefined;
@@ -22,6 +25,9 @@ const debounce = <A extends unknown[]>(fn: (...a: A) => void, ms: number) => {
     t = setTimeout(() => fn(...a), ms);
   };
 };
+
+/** The sheet was drawn. */
+export const drawn = event();
 
 // ---------- opening ----------
 
@@ -43,7 +49,8 @@ export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {})
     showTranspose();
   }
   if (state.source !== "piano") usePiano(false);
-  history.replaceState(null, "", `#${meta.id}`);
+  go({ screen: "score", id: meta.id });
+  markOpened(meta.id);
   el.title.textContent = meta.name;
   document.title = `${meta.name} · Sheet Piano`;
   el.facts.textContent = meta.origin === "omr" ? "Read from a scan with homr. Check it against the original." : "";
@@ -185,9 +192,11 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
   renderAbort = ctrl;
   const seq = ++state.renderSeq;
   const containerWidth = el.score.clientWidth;
+  if (!containerWidth) return; // not on screen; it is drawn when it is shown again
   lastRenderWidth = containerWidth;
   pendingResizeRender = false;
-  const width = Math.max(300, containerWidth - 56);
+  const { paddingLeft, paddingRight } = getComputedStyle(el.score);
+  const width = Math.max(280, containerWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
   const clefs = Object.entries(state.clefs).map(([n, c]) => `${n}:${c}`).join(",");
   const prevTimemap = state.timemap;
   try {
@@ -211,7 +220,7 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
     const scoreTitle = state.info?.title || state.meta?.name || "Engraved score";
     el.score.replaceChildren(
       ...r.pages.map((svg, i) => {
-        const page = h("div", { class: `page${i ? " mt-4 border-t border-dashed border-line pt-4" : ""}` });
+        const page = h("div", { class: `page${i ? " mt-4 border-t border-dashed border-[#ddd] pt-4" : ""}` });
         page.innerHTML = svg; // Verovio's own SVG output for the user's own score (localhost tool)
         const svgEl = page.querySelector("svg");
         if (svgEl) {
@@ -226,6 +235,7 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
     showChecks(seekTo);
     if (newScore) buildParts();
     dimMutedStaves();
+    drawn.emit();
     if (!statusIs("busy", "SoundFont")) setStatus("");
     if (state.source === "piano" && reloadAudio) {
       setAudio(keepPosition ? { keepPosition: true, resumeAt, wasPlaying } : {});
@@ -333,7 +343,7 @@ function buildParts(): void {
   el.parts.replaceChildren(
     ...staves.map((s) => {
       const name = labelFor(s.n);
-      const clef = h("select", { class: "select h-8 w-[6.75rem] px-2", title: "Clef" });
+      const clef = h("select", { class: "select h-8 w-[5.5rem] px-1.5", title: "Clef" });
       clef.setAttribute("aria-label", `Clef for ${name}`);
       clef.append(...Object.entries(CLEF_NAMES).map(([v, t]) => new Option(t, v)));
       clef.value = s.clef ?? "treble";
@@ -490,6 +500,14 @@ export function initParts(): void {
 
 export function showTranspose(): void {
   el.tVal.value = (state.transpose > 0 ? "+" : "") + state.transpose;
+  showKey();
+}
+
+/** The key as it sounds, on the transport. */
+function showKey(): void {
+  const key = state.info?.key;
+  const by = state.transpose ? ` (${state.transpose > 0 ? "+" : ""}${state.transpose})` : "";
+  el.keyText.textContent = `${key ? keyAfterTranspose(key, state.transpose) : "Key"}${by}`;
 }
 
 export function setTranspose(v: number): void {
@@ -503,6 +521,7 @@ export function setTranspose(v: number): void {
 function buildKeySelect(): void {
   const k = parseKey(state.info?.key);
   el.keyField.hidden = !k;
+  showKey();
   if (!k) return;
   const current = (k.pc + state.transpose + 120) % 12;
   el.keyTarget.replaceChildren(

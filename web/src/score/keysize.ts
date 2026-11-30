@@ -1,10 +1,10 @@
 // The piano keys on this device: drag the grip for height, choose how many keys are on screen in the display menu.
 // With fewer than all of them, the keyboard slides: swipe it left or right, or drag the strip above it.
 
-import { el, h } from "./dom";
+import { el, h } from "../core/dom";
 import { drawFalling, keySpan, setSwipe } from "./keyboard";
-import { audibleStaff } from "./state";
-import { store } from "./store";
+import { audibleStaff } from "../core/state";
+import { store } from "../core/store";
 
 const WHITE_KEYS = 52;
 const ALL = 88;
@@ -29,8 +29,9 @@ const keyHeight = (): number => parseFloat(getComputedStyle(el.keyboard).getProp
 
 /** What is left for the keys once the top bar, the controls, the falling notes and some sheet have their space. */
 function maxHeight(): number {
-  const others = el.dock.offsetHeight - (el.keyboard.hidden ? 0 : keyHeight());
-  return Math.max(MIN_HEIGHT, Math.floor(innerHeight - el.top.offsetHeight - others - SHEET_LEFT));
+  const sheet = el.desk.clientHeight;
+  if (!sheet) return Math.max(MIN_HEIGHT, innerHeight); // not on screen
+  return Math.max(MIN_HEIGHT, Math.floor(sheet + (el.keyboard.hidden ? 0 : keyHeight()) - SHEET_LEFT));
 }
 
 /** A white key's width: seven of every twelve keys are white. */

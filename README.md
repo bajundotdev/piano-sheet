@@ -39,10 +39,12 @@ Set `WITH_OMR=1` only if you want standalone CPU OMR baked directly into the Mac
 
 ## Layout
 
-- **Top bar:** File (open, new ABC), Samples, Export, View menus; the title, composer, key, time and bar count; theme and side-panel toggles.
-- **Side panel** (beside the sheet only; `\` toggles it): Parts, Arrange, Practice, Audio and ABC tabs. On a phone it opens as an overlay above the dock.
-- **Dock** (always full width): play, back to start, position, tempo (♩ = n), keyboard display menu (falling notes, note names), keyboard toggle (`K`), the falling-notes lane, "Measure n" with the notes sounding, and the keyboard.
-- Shortcuts: Space play/pause, ←/→ 5 s, `+`/`-` zoom, `\` side panel, `K` keyboard.
+- **Rail:** New project, Projects, Search, the scores opened last, shortcuts (`?`), light or dark, and whether the ROG is there. It folds to icons; on a phone it slides in.
+- **Home:** drop or upload a file, photograph a page, write a tune in ABC, or try a sample.
+- **Projects** (`/` searches): every saved score with its first page, as a grid or a list; filter, sort, rename, delete.
+- **Score:** **View** and **Edit**; play, loop, tempo and key in the transport; Download and Settings. **Parts** (`\`) opens the inspector: parts and volumes, practice, audio and ABC. **Edit** (`E`) adds the palette, undo and redo, and the printed bar.
+- **Piano roll** (`K`): the falling notes and the keys, under the sheet.
+- The layout follows the width of the workspace, not of the window, so it adapts with the rail and the inspector open or closed: from a 320 px phone to a wide screen.
 
 ## Stack (checked 2026-11-27)
 
@@ -89,6 +91,7 @@ Set `WITH_OMR=1` only if you want standalone CPU OMR baked directly into the Mac
 | `POST /api/scores/{id}/edit/place` `{bar, staff, onset, position, type, dots, voice, tuplet}` | Put a note on a staff; `GET …/edit/bar/{index}` has the times of a bar's notes and its slurs |
 | `POST /api/scores/{id}/edit/bar/{index}/reset` | A bar back to how it was read |
 | `POST /api/scores/{id}/edit/undo`, `…/redo` | Step back or forward through the corrections |
+| `GET /api/scores/{id}/thumb.svg` | The first page, for the list of projects |
 | `GET /api/ai/status` | Live health, GPU name, loaded models, and latency of `ROG_AI_URL` |
 | `GET /api/note/{21..108}.wav` | one Salamander note, cached |
 
@@ -99,6 +102,15 @@ The UI lives in `web/` (Vite + TypeScript + Tailwind). With the API running (`do
 ```bash
 cd web && npm ci && npm run dev
 ```
+
+| Folder in `web/src` | What is in it | May use |
+|---|---|---|
+| `core` | Observable values, router, commands and shortcuts, layout, menus, dialogs, shared state | nothing else |
+| `services` | The API, the library of saved scores, opening files, scans, health | `core` |
+| `score` | Engraving, player, keyboard, editor, loop, tuner | `core`, `services` |
+| `views` | Rail, home, projects, what surrounds the sheet | all of them |
+
+`main.ts` puts them together, and `layers.test.ts` keeps the imports pointing this way. Styles are in `styles/`, built on `tokens.css`. `npm test` runs the unit tests (Vitest); the Docker build runs them too.
 
 Open http://localhost:5173; `/api` is proxied to :8000 (set `API_URL` to change it). `npm run build` type-checks and writes `web/dist`, which FastAPI serves at `/`. Hashed files under `/assets/` are cached for a year; `index.html` revalidates. The Docker image builds the UI in a Node stage, so `docker compose up --build` needs no local Node.
 
@@ -116,7 +128,7 @@ Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `
 
 ## Tests
 
-The full 447-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
+The full 448-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
 
 ```bash
 docker compose --profile test run --rm --build test
