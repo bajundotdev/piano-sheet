@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import bisect
 import hashlib
+import json
 import io
 import math
 import os
@@ -1518,6 +1519,14 @@ def _fetch_rog_expressive_plan(path: Path | None, transpose: int) -> dict[str, A
         return plan
     except Exception:
         return None
+
+
+def phrasing_id(path: Path, transpose: int) -> str:
+    """Changes when the ROG phrases this score differently, or stops or starts being there to phrase it."""
+    plan = _fetch_rog_expressive_plan(path, transpose=transpose)
+    if plan is None:
+        return "local"
+    return hashlib.blake2b(json.dumps(plan, sort_keys=True).encode(), digest_size=8).hexdigest()
 
 
 # ---------- Subsystem 4: Agogic Beat-Tempo Curve B(q) & Canonical TempoMap ----------

@@ -316,6 +316,54 @@ def test_levels_that_change_nothing_reuse_the_plain_mix(client, satb_id):
     assert not list((main.SCORES_DIR / satb_id).glob("cache_*_v*"))
 
 
+def _phrasing(monkeypatch, bpm):
+    plan = {"tempo_curve": [{"qstamp": 0.0, "bpm": bpm}]} if bpm else None
+    monkeypatch.setattr(main.engrave.expressive_mod, "_fetch_rog_expressive_plan", lambda *a, **k: plan)
+
+
+@pytest.mark.parametrize("params", [{}, {"mute": "2"}, {"levels": "1:40"}, {"transpose": 2}])
+def test_a_mix_follows_the_phrasing_the_score_is_shown_with(client, satb_id, monkeypatch, params):
+    """The ROG phrases a score differently, and it comes and goes."""
+    shown, played = [], []
+    for bpm in (40, None):
+        _phrasing(monkeypatch, bpm)
+        q = {"transpose": params.get("transpose", 0)}
+        shown.append(client.get(f"/api/scores/{satb_id}/render", params=q).json()["durationMs"] / 1000)
+        at, end = 0.0, 0.0
+        for msg in midi_of(client.get(f"/api/scores/{satb_id}/score.mid", params=params)):
+            at += msg.time
+            if msg.type == "note_off":
+                end = at
+        played.append(end)
+    assert shown[0] > shown[1] + 1, "the phrasings differ"
+    assert played == pytest.approx(shown, rel=0.03)
+
+
+def test_a_new_version_of_the_app_renders_mixes_again(client, satb_id, monkeypatch):
+    d = main.SCORES_DIR / satb_id
+    names = ("cache_t0.mid", "cache_t0.wav", "cache_t0_m1.wav", "cache_t0_v1.40.wav", "cache_t0_straight.mid", "cache_t2.mid")
+    for name in names:
+        (d / name).write_bytes(b"made by an older version")
+    assert midi_of(client.get(f"/api/scores/{satb_id}/score.mid")).length > 0
+    left = {n for n in names if (d / n).exists()}
+    assert left == {"cache_t0.mid", "cache_t0_straight.mid", "cache_t2.mid"}, "its old mixes go, those of other keys and modes wait"
+    made = (d / "cache_t0.mid").stat().st_mtime_ns
+    client.get(f"/api/scores/{satb_id}/score.mid")
+    assert (d / "cache_t0.mid").stat().st_mtime_ns == made, "a current mix is reused"
+    monkeypatch.setattr(main, "_ENGINE", "next version")
+    client.get(f"/api/scores/{satb_id}/score.mid")
+    assert (d / "cache_t0.mid").stat().st_mtime_ns != made
+    for params in ({"expressive": False}, {"transpose": 2}):
+        assert midi_of(client.get(f"/api/scores/{satb_id}/score.mid", params=params)).length > 0
+
+
+def test_using_a_volume_mix_again_keeps_its_etag(client, satb_id):
+    """The player asks for parts of the file; a new ETag would make it start over."""
+    first, again = (client.get(f"/api/scores/{satb_id}/score.mid", params={"levels": "1:40"}) for _ in range(2))
+    assert first.headers["etag"] == again.headers["etag"]
+    assert first.headers["cache-control"] == "no-cache"
+
+
 def test_only_the_volume_mixes_used_last_are_kept(client, satb_id):
     import os
 

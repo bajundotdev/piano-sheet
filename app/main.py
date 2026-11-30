@@ -1,7 +1,10 @@
 """HTTP API + static UI."""
 
+import hashlib
+import importlib.metadata
 import json
 import logging
+import os
 import re
 import shutil
 import threading
@@ -23,7 +26,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import abc, analysis, barcheck, edit, engrave, omr, place, printed, synth
+from . import abc, analysis, barcheck, config, edit, engrave, omr, place, printed, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
@@ -816,6 +819,34 @@ def _mix_key(
     )
 
 
+def _engine_id() -> str:
+    """What decides how a score sounds, apart from the score: this code, its libraries and the piano."""
+    h = hashlib.blake2b(digest_size=8)
+    for module in (engrave, engrave.expressive_mod, synth):
+        h.update(Path(module.__file__).read_bytes())
+    for package in ("verovio", "partitura"):
+        h.update(importlib.metadata.version(package).encode())
+    h.update(f"{config.SOUNDFONT}|{config.SYNTH_GAIN}|{config.SAMPLE_RATE}".encode())
+    return h.hexdigest()
+
+
+_ENGINE = _engine_id()
+
+
+def _drop_old_mixes(d: Path, transpose: int, expressive: bool) -> None:
+    """Mixes play against the timing the page gets from /render, so those made by another version of the app, or with
+    another phrasing (the ROG comes and goes), are made again."""
+    made_with = _ENGINE + (f" {engrave.expressive_mod.phrasing_id(_notation(d), transpose)}" if expressive else "")
+    mode = f"t{transpose}" + ("" if expressive else "_straight")
+    note = d / f"cache_mixes_{mode}.txt"
+    if note.exists() and note.read_text(encoding="utf-8") == made_with:
+        return
+    for f in (*d.glob(f"cache_t{transpose}.*"), *d.glob(f"cache_t{transpose}_*")):
+        if f.suffix in (".mid", ".wav") and f.stem.endswith("_straight") != expressive:
+            f.unlink(missing_ok=True)
+    _write_bytes_atomic(note, made_with.encode("utf-8"))
+
+
 KEPT_VOLUME_MIXES = 4  # per score and file type; a long score's WAV is some 75 MB and sliders make many
 
 
@@ -823,8 +854,8 @@ def _used_mix(path: Path) -> None:
     """Keep only the volume mixes used last. Other mixes are few and stay."""
     if "_v" not in path.stem:
         return
-    path.touch()
-    mixes = sorted(path.parent.glob(f"cache_t*_v*{path.suffix}"), key=lambda p: p.stat().st_mtime, reverse=True)
+    os.utime(path, (time.time(), path.stat().st_mtime))  # not mtime: the ETag comes from it
+    mixes = sorted(path.parent.glob(f"cache_t*_v*{path.suffix}"), key=lambda p: p.stat().st_atime, reverse=True)
     for old in mixes[KEPT_VOLUME_MIXES:]:
         old.unlink(missing_ok=True)
 
@@ -858,8 +889,11 @@ def midi(
     d = _score_dir(score_id)
     muted = _parse_mute(mute)
     with _lock(score_id):
+        _drop_old_mixes(d, transpose, expressive)
         path = _midi(d, transpose, muted, expressive, _parse_levels(levels, muted))
-    return FileResponse(path, media_type="audio/midi", filename=f"{_meta(d)['name']}.mid")
+    return FileResponse(
+        path, media_type="audio/midi", filename=f"{_meta(d)['name']}.mid", headers={"Cache-Control": "no-cache"}
+    )
 
 
 @app.get("/api/scores/{score_id}/audio.wav")
@@ -876,6 +910,7 @@ def audio(
     volumes = _parse_levels(levels, muted)
     wav = d / f"cache_{_mix_key(transpose, muted, expressive, volumes)}.wav"
     with _lock(score_id):
+        _drop_old_mixes(d, transpose, expressive)
         if not wav.exists():
             try:
                 synth.render_wav(_midi(d, transpose, muted, expressive, volumes), wav)
@@ -883,7 +918,10 @@ def audio(
                 raise HTTPException(503, str(exc)) from exc
         _used_mix(wav)
     return FileResponse(
-        wav, media_type="audio/wav", filename=f"{_meta(d)['name']} (grand piano).wav" if download else None
+        wav,
+        media_type="audio/wav",
+        filename=f"{_meta(d)['name']} (grand piano).wav" if download else None,
+        headers={"Cache-Control": "no-cache"},
     )
 
 
