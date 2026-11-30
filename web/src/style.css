@@ -156,6 +156,7 @@
 .edit-choice { max-width: 6.5rem; background: var(--color-panel); font-size: 13px; }
 #score.editing g.note, #score.editing g.rest, #score.editing g.mRest { cursor: pointer; touch-action: none; }
 .page .edit-selected, .page .edit-selected * { fill: var(--color-danger) !important; stroke: var(--color-danger); color: var(--color-danger); }
+.page .edit-from, .page .edit-from * { fill: var(--color-accent) !important; stroke: var(--color-accent); color: var(--color-accent); }
 .edit-ghost { position: absolute; z-index: 3; width: 14px; height: 10px; border-radius: 50%; background: var(--color-danger); opacity: .55; pointer-events: none; transform: translate(-50%, -50%) rotate(-20deg); }
 
 /* ---------- the printed bar ---------- */

@@ -41,10 +41,11 @@ const QUARTERS = [4, 2, 1, 0.5, 0.25, 0.125];
 const CLEFS = { treble: "Treble", treble8vb: "Treble 8vb", bass: "Bass", alto: "Alto", tenor: "Tenor" } as const;
 const KEYS = ["C\u266D", "G\u266D", "D\u266D", "A\u266D", "E\u266D", "B\u266D", "F", "C", "G", "D", "A", "E", "B", "F\u266F", "C\u266F"];
 /** The note that a click puts on the staff. */
-const pen = { type: 2, dots: 0, voice: 1 };
+const pen = { type: 2, dots: 0, voice: 1, tuplet: 0 };
 let placing = false;
 let choosing = false; // this press chose a note, so its click doesn't place one
 let ghost: HTMLElement | null = null;
+let slurFrom: string | null = null; // the first note of a slur whose last note is still to be chosen
 
 const NAMES = ["Whole", "Half", "Quarter", "Eighth", "Sixteenth", "Thirty-second"];
 
@@ -81,6 +82,7 @@ async function start(): Promise<void> {
 function stop(): void {
   on = false;
   selected = null;
+  slurFrom = null;
   el.editBtn.setAttribute("aria-pressed", "false");
   el.editBar.hidden = true;
   el.score.classList.remove("editing", "placing");
@@ -194,7 +196,7 @@ function noteAt(x: number, y: number, reach: number): SVGGElement | null {
 }
 
 function clearMarks(): void {
-  for (const n of el.score.querySelectorAll(".edit-selected")) n.classList.remove("edit-selected");
+  for (const n of el.score.querySelectorAll(".edit-selected, .edit-from")) n.classList.remove("edit-selected", "edit-from");
 }
 
 function select(id: string | null, sound = false): void {
@@ -208,6 +210,9 @@ function showSelection(): void {
   const node = nodeOf(selected);
   if (!node) selected = null;
   node?.classList.add("edit-selected");
+  const from = nodeOf(slurFrom);
+  if (!from) slurFrom = null;
+  from?.classList.add("edit-from");
   const measure = node?.closest<SVGGElement>("g.measure");
   const isRest = node ? !node.classList.contains("note") : false;
   for (const [name, b] of Object.entries(tools)) {
@@ -219,18 +224,24 @@ function showSelection(): void {
     else if (name === "voice1" || name === "voice2") {
       b.disabled = !placing && (!node || isRest);
       b.setAttribute("aria-pressed", String((placing ? pen.voice : node ? voiceNow() : 0) === Number(name.slice(-1))));
+    } else if (placing && (name === "triplet" || name === "duplet")) {
+      b.disabled = false;
+      b.setAttribute("aria-pressed", String(pen.tuplet === (name === "triplet" ? 3 : 2)));
     } else if (placing && (name === "dot" || (TYPES as readonly string[]).includes(name))) {
       b.disabled = false;
       b.setAttribute("aria-pressed", String(name === "dot" ? pen.dots > 0 : TYPES[pen.type] === name));
-    } else if (name !== "done") b.disabled = !node || (isRest && ["step-up", "step-down", "sharp", "flat", "natural", "tie", "tie-all", "chord", "beam", "stem"].includes(name));
+    } else if (name !== "done") b.disabled = !node || (isRest && ["step-up", "step-down", "sharp", "flat", "natural", "tie", "tie-all", "chord", "beam", "stem", "slur"].includes(name));
   }
-  if (!placing) for (const n of [...TYPES, "dot"]) tools[n]?.removeAttribute("aria-pressed");
+  tools.slur?.setAttribute("aria-pressed", String(Boolean(slurFrom)));
+  if (!placing) for (const n of [...TYPES, "dot", "triplet", "duplet"]) tools[n]?.removeAttribute("aria-pressed");
   for (const c of choices) c.disabled = !node;
   const i = barIndex();
   const wrong = state.info?.checkBars?.find((b) => b.index === i);
   const bar = measure?.dataset.id ? state.measureNo.get(measure.dataset.id) : undefined;
   noteLine.toggleAttribute("data-bad", Boolean(wrong));
-  noteLine.textContent = !node
+  noteLine.textContent = slurFrom
+    ? slurFrom === selected ? "Choose the last note of the slur, then press Slur again." : "Press Slur again to end it on this note."
+    : !node
     ? placing
       ? "Click on a staff to place a note."
       : "Choose a note or a rest."
@@ -292,6 +303,8 @@ function nextToCheck(): void {
 interface Layout {
   length: number;
   notes: Record<string, number>;
+  /** Slurs that start in the bar: first note to last note. */
+  slurs: Record<string, string>;
 }
 
 function setPlacing(to: boolean): void {
@@ -381,7 +394,7 @@ function placeAt(x: number, y: number): void {
     const layout = await api<Layout>(`/api/scores/${id}/edit/bar/${bar}`);
     const onset = onsetAt(measure, x, layout);
     const s = await postJson<EditState>(`/api/scores/${id}/edit/place`, {
-      bar, staff, onset, position: spot.position, type: TYPES[pen.type], dots: pen.dots, voice: pen.voice,
+      bar, staff, onset, position: spot.position, type: TYPES[pen.type], dots: pen.dots, voice: pen.voice, tuplet: pen.tuplet,
     });
     if (id === state.id) await took(s, true);
   });
@@ -418,7 +431,50 @@ function setLength(i: number): void {
 function setDot(): void {
   if (!placing) return change("dot");
   pen.dots = pen.dots ? 0 : 1;
+  pen.tuplet = 0;
   showSelection();
+}
+
+/** A triplet (3) or duplet (2) of the notes from the chosen one on, or for the notes to place. */
+function setTuplet(notes: 2 | 3): void {
+  if (!placing) return change("tuplet", notes, false);
+  pen.tuplet = pen.tuplet === notes ? 0 : notes;
+  pen.dots = 0;
+  showSelection();
+}
+
+/** The first press starts a slur, or takes off the one that starts here; the second ends it. */
+function slur(): void {
+  const id = state.id;
+  const note = selected;
+  if (!id || !note || !nodeOf(note)?.classList.contains("note")) return;
+  if (slurFrom && slurFrom !== note) {
+    const to = note;
+    void queue(async () => {
+      const first = slurFrom;
+      if (!on || !first) return;
+      const s = await postJson<EditState>(`/api/scores/${id}/edit/note`, { note: first, op: "slur", value: to });
+      slurFrom = null;
+      if (id === state.id) await took({ ...s, selected: to }, false);
+    });
+    return;
+  }
+  if (slurFrom) {
+    slurFrom = null;
+    showSelection();
+    return;
+  }
+  void queue(async () => {
+    const layout = await api<Layout>(`/api/scores/${id}/edit/bar/${barIndex()}`);
+    if (!on || id !== state.id || selected !== note) return;
+    if (layout.slurs[note]) {
+      await took(await postJson<EditState>(`/api/scores/${id}/edit/note`, { note, op: "slur", value: null }), false);
+      return;
+    }
+    setPlacing(false); // the last note is chosen, not placed
+    slurFrom = note;
+    showSelection();
+  });
 }
 
 /** The other side for the stem. */
@@ -524,10 +580,12 @@ function onKey(e: KeyboardEvent): void {
     c: () => change("chord", e.shiftKey ? -2 : 2),
     j: () => change("beam", null, false),
     s: flipStem,
+    x: () => setTuplet(e.shiftKey ? 2 : 3),
+    u: slur,
     Enter: () => change("insert"),
     Delete: () => change("delete", null, false),
     Backspace: () => change("delete", null, false),
-    Escape: () => placing ? (setPlacing(false), showSelection()) : (selected ? select(null) : void finish()),
+    Escape: () => slurFrom ? (slurFrom = null, showSelection()) : placing ? (setPlacing(false), showSelection()) : (selected ? select(null) : void finish()),
     e: () => void finish(),
     p: () => { togglePrint(); showSelection(); },
   };
@@ -594,7 +652,9 @@ function buildBar(): void {
   el.editBar.replaceChildren(
     group("Length",
       ...TYPES.map((t, i) => tool(t, `${NAMES[i]} (${i + 1})`, noteIcon(i), () => setLength(i))),
-      tool("dot", "Dot (.)", "<b>&middot;</b> dot", setDot)),
+      tool("dot", "Dot (.)", "<b>&middot;</b> dot", setDot),
+      tool("triplet", "Triplet of this note and the next two, or in the time of this note; again to take it off (X)", "Triplet", () => setTuplet(3)),
+      tool("duplet", "Duplet of this note and the next, or in the time of this dotted note; again to take it off (Shift X)", "Duplet", () => setTuplet(2))),
     group("Place",
       tool("place", "Place notes by clicking on a staff (A)", "Place", () => { setPlacing(!placing); showSelection(); }),
       tool("voice1", "Upper voice (V)", "Voice 1", () => setVoice(1)),
@@ -610,6 +670,7 @@ function buildBar(): void {
       tool("chord", "Another note above, for a chord (C; below with Shift C)", "Chord", () => change("chord", 2)),
       tool("tie", "Tie to the next note (T)", "Tie", () => change("tie", null, false)),
       tool("tie-all", "Tie every note of the chord (Shift T)", "Tie all", () => change("tie-all", null, false)),
+      tool("slur", "Slur: on its first note, then on its last; on the first note of a slur it takes it off (U)", "Slur", slur),
       tool("beam", "Join the beam with the next note, or split it (J)", "Beam", () => change("beam", null, false)),
       tool("stem", "Stem to the other side (S)", "Stem", flipStem),
       tool("insert", "Add a note after it (Enter)", "+ Note", () => change("insert")),

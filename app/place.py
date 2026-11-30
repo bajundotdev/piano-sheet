@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from fractions import Fraction
 from typing import Any
 
-from . import edit
+from . import edit, slurs, tuplets
 from .edit import Bar, EditError, Event, Place
 
 # Sign, line and octave change of the clefs that can be chosen
@@ -139,11 +139,6 @@ def _rest(part: ET.Element, duration: int, divisions: int, staff: str, voice: st
     return result
 
 
-def bar_length(part: ET.Element, index: int) -> int:
-    beats, beat_type = edit.meter_at(part, index)
-    return int(Fraction(4 * beats, beat_type) * edit.divisions_at(part, index))
-
-
 def _fill(part: ET.Element, index: int, bar: Bar, key: tuple[str, str], until: int) -> None:
     """Rests where the first voice of a staff has nothing up to a time."""
     divisions = edit.divisions_at(part, index)
@@ -202,22 +197,31 @@ def _new_note(step: str, octave: int, alter: int, duration: int, kind: str, dots
 
 
 def put(
-    root: ET.Element, index: int, staff: int, onset: Fraction, position: int, kind: str, dots: int = 0, voice: int = 1
+    root: ET.Element,
+    index: int,
+    staff: int,
+    onset: Fraction,
+    position: int,
+    kind: str,
+    dots: int = 0,
+    voice: int = 1,
+    tuplet: int = 0,
 ) -> str:
     """
     A note on a staff: onset in quarters from the start of the bar, position in steps from the lowest line. On a note
-    of the same voice it becomes part of a chord. Returns its id.
+    of the same voice it becomes part of a chord, on a rest of a tuplet it takes its length. With a tuplet (3 or 2) the
+    first note of a new one is put there. Returns its id.
     """
-    if kind not in edit.TYPES or dots not in (0, 1, 2):
+    if kind not in edit.TYPES or dots not in (0, 1, 2) or tuplet not in (0, *tuplets.RATIOS):
         raise EditError("Unknown note value.")
     part, own_staff = part_of(root, staff)
     measures = part.findall("measure")
     if not 0 <= index < len(measures) or onset < 0:
         raise EditError("There is no such bar.")
-    quarters = Fraction(edit.TYPES[kind]) * (2 - Fraction(1, 2**dots))
+    quarters = tuplets.span(kind, tuplet) if tuplet else Fraction(edit.TYPES[kind]) * (2 - Fraction(1, 2**dots))
     divisions = edit.divisions_at(part, index)
     factor = 1
-    while any((x * divisions * factor).denominator != 1 for x in (quarters, onset)):
+    while any((x * divisions * factor).denominator != 1 for x in (quarters, quarters / (tuplet or 1), onset)):
         factor += 1
         if factor > 64:
             raise EditError("A note can't start there.")
@@ -225,7 +229,7 @@ def put(
         edit._scale(part, factor)
         divisions *= factor
     at, duration = int(onset * divisions), int(quarters * divisions)
-    if at >= bar_length(part, index):
+    if at >= edit.bar_length(part, index):
         raise EditError("That is beyond the end of the bar.")
     clef = clef_at(part, index, own_staff, at)
     octave, number = divmod(bottom_line(clef) + position, 7)
@@ -236,17 +240,24 @@ def put(
     edit._check_range(step, octave, alter)
     same = [e for e in bar.events if e.key == (own_staff, name)]
     here = next((e for e in same if e.onset == at and not e.is_rest), None)
+    slot = next((e for e in same if e.onset == at and e.is_rest and edit.tuplet_ratio(e) and e.notes[0].find("type") is not None), None)
     if here is not None:
         kind_here, dots_here = here.notes[0].findtext("type") or kind, len(here.notes[0].findall("dot"))
         note = _new_note(step, octave, alter, here.duration, kind_here, dots_here, own_staff, name)
         _join(here, note)
+    elif slot is not None and not (tuplet and all(e.is_rest for e in tuplets.group_of(bar, slot) or [])):
+        note = _new_note(step, octave, alter, slot.duration, kind, dots, own_staff, name)
+        tuplets.place_in(bar, slot, note)
     else:
-        note = _new_note(step, octave, alter, duration, kind, dots, own_staff, name)
+        note = _new_note(step, octave, alter, duration, kind, 0 if tuplet else dots, own_staff, name)
         event = Event(at, duration, own_staff, name, [note])
         _make_room(part, index, bar, event, main=voice == 1)
         bar.events.append(event)
         if voice == 1:
             _fill(part, index, bar, event.key, event.end)
+        if tuplet:
+            bar.events.remove(event)
+            bar.events.extend(tuplets.fill(event, kind, tuplet))
     _finish(part, index, bar, own_staff, {name})
     return note.get("id") or ""
 
@@ -271,6 +282,14 @@ def _join(event: Event, note: ET.Element) -> None:
 def _make_room(part: ET.Element, index: int, bar: Bar, event: Event, main: bool) -> None:
     """Rests give way to a note; other notes don't."""
     divisions = edit.divisions_at(part, index)
+    for group in edit.tuplet_groups(bar, event.key):
+        if any(e.onset < event.end and e.end > event.onset for e in group) and any(not e.is_rest for e in group):
+            raise EditError("A tuplet is in the way. Click on one of its rests, or take it off first.")
+    for group in edit.tuplet_groups(bar, event.key):  # empty ones are rests like others
+        if any(e.onset < event.end and e.end > event.onset for e in group):
+            bar.events = [e for e in bar.events if e not in group]
+            first = group[0]
+            bar.events.extend(_rest(part, group[-1].end - first.onset, divisions, *event.key, first.onset))
     for other in [e for e in bar.events if e.key == event.key and e.onset < event.end and e.end > event.onset]:
         if not other.is_rest:
             if other.onset < event.onset:
@@ -296,10 +315,23 @@ def _finish(part: ET.Element, index: int, bar: Bar, staff: str, voices: set[str]
 
 def apply(root: ET.Element, note_id: str, op: str, value: Any = None) -> str:
     """Like edit.apply, with the corrections of this module."""
+    whole = [(part, [end for pair in slurs.pairs(part) for end in pair]) for part in root.findall("part")]
+    selected = _apply(root, note_id, op, value)
+    for part, ends in whole:  # a note moved past the other end of its slur
+        slurs.mend(part, ends)
+    return selected
+
+
+def _apply(root: ET.Element, note_id: str, op: str, value: Any) -> str:
     action = _OPS.get(op)
-    if action is None:
-        return edit.apply(root, note_id, op, value)
-    return action(root, edit.find(root, note_id), value)
+    if action is not None:
+        return action(root, edit.find(root, note_id), value)
+    now = edit.find(root, note_id, edit.read_bar_safely)
+    if op in ("delete", "rest"):
+        slurs.make_way(now, whole=op == "rest")
+    if tuplets.handles(now, op):
+        return tuplets.apply(edit.find(root, note_id), op, value)
+    return edit.apply(root, note_id, op, value)
 
 
 def _op_chord(_: ET.Element, place: Place, value: Any) -> str:
@@ -379,6 +411,12 @@ def _groups(bar: Bar, key: tuple[str, str]) -> list[list[Event]]:
             groups.append([event])
         open_ = state in ("begin", "continue")
     return groups
+
+
+def _op_slur(root: ET.Element, place: Place, value: Any) -> str:
+    selected = slurs.slur(root, place, value)
+    edit.write_bar(place.bar)
+    return selected
 
 
 def _op_beam(_: ET.Element, place: Place, __: Any) -> str:
@@ -622,6 +660,8 @@ _OPS = {
     "chord": _op_chord,
     "voice": _op_voice,
     "beam": _op_beam,
+    "slur": _op_slur,
+    "tuplet": tuplets.toggle,
     "stem": _op_stem,
     "tie-all": _op_tie_all,
     "clef": _op_clef,
@@ -630,16 +670,18 @@ _OPS = {
 
 
 def layout(root: ET.Element, index: int) -> dict[str, Any]:
-    """The times of the notes and rests of a bar, in quarters, for putting another one between them."""
+    """The times of the notes and rests of a bar, in quarters, for putting another one between them; and its slurs."""
+    slurred: dict[str, str] = {}
     notes: dict[str, float] = {}
     length = Fraction(0)
     for part in root.findall("part"):
         measures = part.findall("measure")
         if not 0 <= index < len(measures):
             raise EditError("There is no such bar.")
+        slurred |= slurs.starting_in(part, index)
         divisions = edit.divisions_at(part, index)
-        length = max(length, Fraction(bar_length(part, index), divisions))
+        length = max(length, Fraction(edit.bar_length(part, index), divisions))
         for event in edit.read_bar_safely(measures[index]).events:
             for note in event.notes:
                 notes[note.get("id") or ""] = event.onset / divisions
-    return {"length": float(length), "notes": notes}
+    return {"length": float(length), "notes": notes, "slurs": slurred}

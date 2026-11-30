@@ -7,7 +7,7 @@ which Verovio keeps in its drawing, so a note that is clicked on the sheet can b
 
 import uuid
 import xml.etree.ElementTree as ET
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
@@ -212,11 +212,11 @@ class Place:
     note: ET.Element
 
 
-def find(root: ET.Element, note_id: str) -> Place:
+def find(root: ET.Element, note_id: str, read: Callable[[ET.Element], Bar] = read_bar) -> Place:
     for part in root.findall("part"):
         for index, measure in enumerate(part.findall("measure")):
             if any(n.get("id") == note_id for n in measure.findall("note")):
-                bar = read_bar(measure)
+                bar = read(measure)
                 for event in bar.events:
                     for note in event.notes:
                         if note.get("id") == note_id:
@@ -244,6 +244,11 @@ def meter_at(part: ET.Element, index: int) -> tuple[int, int]:
         if beats.isdigit() and beat_type.isdigit() and int(beats) and int(beat_type):
             result = int(beats), int(beat_type)
     return result
+
+
+def bar_length(part: ET.Element, index: int) -> int:
+    beats, beat_type = meter_at(part, index)
+    return int(Fraction(4 * beats, beat_type) * divisions_at(part, index))
 
 
 def fifths_at(part: ET.Element, index: int) -> int:
@@ -341,16 +346,51 @@ def show_accidentals(part: ET.Element, index: int, bar: Bar, staff: str) -> None
 # ---------- rhythm ----------
 
 
+def value(note: ET.Element) -> Fraction:
+    """The length a note has by its value and dots."""
+    result = add = Fraction(TYPES.get(note.findtext("type") or "", 1))
+    for _ in note.findall("dot"):
+        add /= 2
+        result += add
+    return result
+
+
 def _quarters(note: ET.Element) -> Fraction:
     """The length a note says it has by its value, dots and tuplet."""
-    base = Fraction(TYPES.get(note.findtext("type") or "", 1))
-    value, add = base, base / 2
-    for _ in note.findall("dot"):
-        value, add = value + add, add / 2
     actual, normal = note.findtext("time-modification/actual-notes"), note.findtext("time-modification/normal-notes")
     if actual and normal and int(actual):
-        value *= Fraction(int(normal), int(actual))
-    return value
+        return value(note) * Fraction(int(normal), int(actual))
+    return value(note)
+
+
+def tuplet_ratio(event: Event) -> tuple[int, int] | None:
+    modification = event.notes[0].find("time-modification")
+    if modification is None:
+        return None
+    ratio = _int(modification, "actual-notes"), _int(modification, "normal-notes")
+    return ratio if all(ratio) and ratio[0] != ratio[1] else None
+
+
+def tuplet_groups(bar: Bar, key: tuple[str, str]) -> list[list[Event]]:
+    """The tuplets of a voice, by their marks or, where those weren't read, by what fills one."""
+    groups: list[list[Event]] = []
+    group: list[Event] = []
+    for event in sorted((e for e in bar.events if e.key == key), key=lambda e: e.onset):
+        ratio = tuplet_ratio(event)
+        marks = {t.get("type") for n in event.notes for t in n.iter("tuplet")}
+        if group and (ratio != tuplet_ratio(group[-1]) or "start" in marks or event.onset != group[-1].end):
+            groups.append(group)
+            group = []
+        if ratio is None:
+            continue
+        group.append(event)
+        marked = any(t.get("type") == "start" for n in group[0].notes for t in n.iter("tuplet"))
+        total = sum((value(e.notes[0]) for e in group), Fraction(0))
+        shortest = min(Fraction(TYPES.get(e.notes[0].findtext("type") or "", 1)) for e in group)
+        if "stop" in marks or (not marked and (total / shortest) % ratio[0] == 0):
+            groups.append(group)
+            group = []
+    return [*groups, group] if group else groups
 
 
 def _set_length(place: Place, quarters: Fraction) -> None:
@@ -435,12 +475,13 @@ def rebeam(part: ET.Element, index: int, bar: Bar, key: tuple[str, str]) -> None
     if beat_type > 4 and not compound:
         beat = Fraction(divisions)
     events = sorted((e for e in bar.events if e.key == key), key=lambda e: e.onset)
+    tuplet = {id(e): number for number, g in enumerate(tuplet_groups(bar, key)) for e in g}
     half = 2 * beat if beat_type == 4 and beats % 2 == 0 else beat
 
     def unit(event: Event) -> Fraction:
         """Plain eighths share a beam for two beats of 4/4 and 2/4, anything shorter is beamed by the beat."""
         here = [e for e in events if e.onset // half == event.onset // half and not e.is_rest]
-        plain = all((e.notes[0].findtext("type") == "eighth" and not e.notes[0].findall("dot")) or e.notes[0].findtext("type") in ("quarter", "half", "whole") for e in here)
+        plain = not any(tuplet_ratio(e) for e in here) and all((e.notes[0].findtext("type") == "eighth" and not e.notes[0].findall("dot")) or e.notes[0].findtext("type") in ("quarter", "half", "whole") for e in here)
         return Fraction(half if plain else beat)
 
     for event in events:
@@ -459,8 +500,12 @@ def rebeam(part: ET.Element, index: int, bar: Bar, key: tuple[str, str]) -> None
         if event.is_rest or kind not in _BEAMS:
             close()
             continue
-        if group and (event.onset != group[-1].end or event.onset // unit(event) != group[0].onset // unit(event)):
-            close()
+        if group:
+            own, last = tuplet.get(id(event)), tuplet.get(id(group[-1]))
+            beat_on = event.onset // unit(event) != group[0].onset // unit(event)
+            # A tuplet has a beam of its own
+            if event.onset != group[-1].end or own != last or (own is None and beat_on):
+                close()
         group.append(event)
     close()
 
@@ -790,6 +835,8 @@ _OPS = {
 
 def reset_bar(root: ET.Element, original: ET.Element, index: int) -> None:
     """Put a bar of all parts back to how it was before any correction."""
+    from . import slurs  # which builds on this module
+
     for part, old_part in zip(root.findall("part"), original.findall("part")):
         measures, old = part.findall("measure"), old_part.findall("measure")
         if index >= len(measures) or index >= len(old):
@@ -800,7 +847,9 @@ def reset_bar(root: ET.Element, original: ET.Element, index: int) -> None:
             for element in copy.iter(tag):
                 if element.text and element.text.strip().lstrip("-").isdigit():
                     element.text = str(int(int(element.text) * factor))
+        ends = slurs.outside(part, index)
         measures[index][:] = list(copy)
+        slurs.mend(part, ends)
 
 
 def _copy_with_comments(element: ET.Element) -> ET.Element:

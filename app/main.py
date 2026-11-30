@@ -528,6 +528,7 @@ class NewNote(BaseModel):
     type: str = Field(max_length=10)
     dots: int = Field(default=0, ge=0, le=2)
     voice: Literal[1, 2] = 1
+    tuplet: Literal[0, 2, 3] = 0
 
 
 def _editable(d: Path) -> Path:
@@ -669,7 +670,9 @@ def place_note(score_id: str, body: NewNote) -> dict[str, Any]:
         root = ET.fromstring(before, edit.parse())  # noqa: S314
         try:
             onset = Fraction(body.onset).limit_denominator(48)
-            selected = place.put(root, body.bar, body.staff, onset, body.position, body.type, body.dots, body.voice)
+            selected = place.put(
+                root, body.bar, body.staff, onset, body.position, body.type, body.dots, body.voice, body.tuplet
+            )
         except edit.EditError as exc:
             raise HTTPException(422, str(exc)) from exc
         _save_edit(d, src, before, ET.tostring(root, encoding="utf-8", xml_declaration=True))
