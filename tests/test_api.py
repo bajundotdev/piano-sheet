@@ -299,6 +299,37 @@ def test_midi_mute_must_be_numbers(client, satb_id):
     assert client.get(f"/api/scores/{satb_id}/score.mid", params={"mute": "bass"}).status_code == 422
 
 
+def test_midi_levels(client, satb_id):
+    mid = midi_of(client.get(f"/api/scores/{satb_id}/score.mid", params={"levels": "2:30,1:100,3:0"}))
+    volumes = [[m.value for m in t if m.type == "control_change" and m.control == 7] for t in mid.tracks]
+    assert volumes == [[], [], [30], [0], []]
+
+
+@pytest.mark.parametrize("levels", ["2", "bass:30", "2:101", "2:-5", "2:1.5", "2:30:1", ":5"])
+def test_levels_must_be_staff_and_percent(client, satb_id, levels):
+    assert client.get(f"/api/scores/{satb_id}/score.mid", params={"levels": levels}).status_code == 422
+
+
+def test_levels_that_change_nothing_reuse_the_plain_mix(client, satb_id):
+    client.get(f"/api/scores/{satb_id}/score.mid", params={"levels": "1:100"})
+    client.get(f"/api/scores/{satb_id}/score.mid", params={"mute": "1", "levels": "1:50"})
+    assert not list((main.SCORES_DIR / satb_id).glob("cache_*_v*"))
+
+
+def test_only_the_volume_mixes_used_last_are_kept(client, satb_id):
+    import os
+
+    d = main.SCORES_DIR / satb_id
+    client.get(f"/api/scores/{satb_id}/score.mid", params={"mute": "2"})
+    for i, percent in enumerate(range(10, 80, 10)):
+        client.get(f"/api/scores/{satb_id}/score.mid", params={"levels": f"1:{percent}"})
+        os.utime(d / f"cache_t0_v1.{percent}.mid", (1000 + i, 1000 + i))
+    client.get(f"/api/scores/{satb_id}/score.mid", params={"levels": "1:40"})  # used again
+    client.get(f"/api/scores/{satb_id}/score.mid", params={"levels": "1:90"})
+    assert {p.name for p in d.glob("cache_*_v*.mid")} == {f"cache_t0_v1.{v}.mid" for v in (90, 40, 70, 60)}
+    assert (d / "cache_t0_m2.mid").exists(), "other mixes stay"
+
+
 def test_mixes_are_cached_separately(client, satb_id):
     client.get(f"/api/scores/{satb_id}/score.mid", params={"mute": "1"})
     client.get(f"/api/scores/{satb_id}/score.mid", params={"transpose": 2})
@@ -347,6 +378,24 @@ def test_muted_audio_is_a_separate_render(client, satb_id):
     assert voices.status_code == 200
     assert "Chorale%20%28grand%20piano%29.wav" in voices.headers["content-disposition"]
     assert voices.content != full
+
+
+@pytest.mark.synth
+def test_a_quieter_staff_is_quieter_in_the_audio(client, satb_id):
+    import array
+    import io
+    import wave
+
+    def rms(levels):
+        params = {"mute": "2,3,4", "levels": levels}
+        with wave.open(io.BytesIO(client.get(f"/api/scores/{satb_id}/audio.wav", params=params).content)) as w:
+            x = array.array("h", w.readframes(w.getnframes()))
+        return (sum(v * v for v in x) / len(x)) ** 0.5
+
+    full, half, low, silent = rms("1:100"), rms("1:50"), rms("1:20"), rms("1:0")
+    assert 0.15 * full < half < 0.4 * full
+    assert 0.005 * full < low < 0.1 * full
+    assert silent < 0.002 * full
 
 
 @pytest.mark.synth

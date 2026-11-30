@@ -790,34 +790,75 @@ def _parse_mute(value: str) -> frozenset[int]:
         raise HTTPException(422, "mute is a comma-separated list of staff numbers, e.g. 5,6") from exc
 
 
+def _parse_levels(value: str, muted: frozenset[int]) -> dict[int, int]:
+    """Volumes that change something: 100 % is how a staff plays anyway, and a muted staff can't be heard."""
+    out: dict[int, int] = {}
+    for item in filter(None, value.split(",")):
+        n, _, percent = item.partition(":")
+        if not (n.isdecimal() and percent.isdecimal() and int(percent) <= 100):
+            raise HTTPException(422, "levels is a comma-separated list of staff:percent, e.g. 1:40,3:75")
+        out[int(n)] = int(percent)
+    return {n: v for n, v in sorted(out.items()) if v < 100 and n not in muted}
+
+
 Mute = Annotated[str, Query(max_length=200, description="staff numbers to silence, e.g. 5,6")]
+Levels = Annotated[str, Query(max_length=400, description="staff volumes in percent, e.g. 1:40,3:75")]
 
 
-def _mix_key(transpose: int, mute: frozenset[int], expressive: bool = True) -> str:
+def _mix_key(
+    transpose: int, mute: frozenset[int], expressive: bool = True, levels: dict[int, int] | None = None
+) -> str:
     return (
         f"t{transpose}"
         + (f"_m{'-'.join(map(str, sorted(mute)))}" if mute else "")
+        + (f"_v{'-'.join(f'{n}.{v}' for n, v in levels.items())}" if levels else "")
         + ("" if expressive else "_straight")
     )
 
 
-def _midi(d: Path, transpose: int, mute: frozenset[int] = frozenset(), expressive: bool = True) -> Path:
-    out = d / f"cache_{_mix_key(transpose, mute, expressive)}.mid"
+KEPT_VOLUME_MIXES = 4  # per score and file type; a long score's WAV is some 75 MB and sliders make many
+
+
+def _used_mix(path: Path) -> None:
+    """Keep only the volume mixes used last. Other mixes are few and stay."""
+    if "_v" not in path.stem:
+        return
+    path.touch()
+    mixes = sorted(path.parent.glob(f"cache_t*_v*{path.suffix}"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in mixes[KEPT_VOLUME_MIXES:]:
+        old.unlink(missing_ok=True)
+
+
+def _midi(
+    d: Path,
+    transpose: int,
+    mute: frozenset[int] = frozenset(),
+    expressive: bool = True,
+    levels: dict[int, int] | None = None,
+) -> Path:
+    out = d / f"cache_{_mix_key(transpose, mute, expressive, levels)}.mid"
     if not out.exists():
         try:
             _write_bytes_atomic(
-                out, engrave.midi_bytes(_notation(d), transpose=transpose, mute=mute, expressive=expressive)
+                out,
+                engrave.midi_bytes(
+                    _notation(d), transpose=transpose, mute=mute, levels=levels, expressive=expressive
+                ),
             )
         except engrave.EngraveError as exc:
             raise HTTPException(422, str(exc)) from exc
+    _used_mix(out)
     return out
 
 
 @app.get("/api/scores/{score_id}/score.mid")
-def midi(score_id: str, transpose: Transpose = 0, mute: Mute = "", expressive: bool = True) -> FileResponse:
+def midi(
+    score_id: str, transpose: Transpose = 0, mute: Mute = "", levels: Levels = "", expressive: bool = True
+) -> FileResponse:
     d = _score_dir(score_id)
+    muted = _parse_mute(mute)
     with _lock(score_id):
-        path = _midi(d, transpose, _parse_mute(mute), expressive=expressive)
+        path = _midi(d, transpose, muted, expressive, _parse_levels(levels, muted))
     return FileResponse(path, media_type="audio/midi", filename=f"{_meta(d)['name']}.mid")
 
 
@@ -826,18 +867,21 @@ def audio(
     score_id: str,
     transpose: Transpose = 0,
     mute: Mute = "",
+    levels: Levels = "",
     download: bool = False,
     expressive: bool = True,
 ) -> FileResponse:
     d = _score_dir(score_id)
     muted = _parse_mute(mute)
-    wav = d / f"cache_{_mix_key(transpose, muted, expressive)}.wav"
+    volumes = _parse_levels(levels, muted)
+    wav = d / f"cache_{_mix_key(transpose, muted, expressive, volumes)}.wav"
     with _lock(score_id):
         if not wav.exists():
             try:
-                synth.render_wav(_midi(d, transpose, muted, expressive=expressive), wav)
+                synth.render_wav(_midi(d, transpose, muted, expressive, volumes), wav)
             except synth.SynthError as exc:
                 raise HTTPException(503, str(exc)) from exc
+        _used_mix(wav)
     return FileResponse(
         wav, media_type="audio/wav", filename=f"{_meta(d)['name']} (grand piano).wav" if download else None
     )

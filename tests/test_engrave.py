@@ -149,6 +149,41 @@ def test_mute_silences_only_the_chosen_staves(satb_render):
     assert muted.length == pytest.approx(full.length)
 
 
+@pytest.mark.parametrize("expressive", [True, False])
+def test_levels_set_each_staffs_own_volume(satb_render, expressive):
+    xml, _ = satb_render
+    full = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml, expressive=expressive)))
+    mixed = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml, levels={1: 40, 4: 75}, expressive=expressive)))
+    volumes = [[m.value for m in t if m.type == "control_change" and m.control == 7] for t in mixed.tracks]
+    assert volumes == [[], [40], [], [], [75]]
+    # One channel each, or one staff's volume would change another's
+    channels = [{m.channel for m in t if hasattr(m, "channel")} for t in mixed.tracks[1:]]
+    assert all(len(c) == 1 for c in channels) and len(set.union(*channels)) == len(channels)
+    # The notes keep their dynamics and timing
+    notes = [[(m.note, m.velocity) for m in note_ons(t)] for t in mixed.tracks]
+    assert notes == [[(m.note, m.velocity) for m in note_ons(t)] for t in full.tracks]
+    assert mixed.length == pytest.approx(full.length)
+
+
+def test_both_hands_of_one_part_get_their_own_volume(tmp_path):
+    """Verovio gives the two staves of a piano part one channel."""
+    xml = tmp_path / "piano.musicxml"
+    xml.write_text(
+        """<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+        <part id="P1"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
+        <staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+        <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type><staff>1</staff></note>
+        <backup><duration>4</duration></backup>
+        <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>5</voice><type>whole</type><staff>2</staff></note>
+        </measure></part></score-partwise>"""
+    )
+    plain = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml, expressive=False)))
+    assert len({m.channel for t in plain.tracks for m in t if m.type == "note_on"}) == 1, "the case this test is about"
+    for kw in ({"levels": {2: 30}}, {"mute": frozenset({2})}):
+        mixed = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml, expressive=False, **kw)))
+        assert len({m.channel for t in mixed.tracks for m in t if m.type == "note_on"}) == 2
+
+
 def test_midi_transpose(satb_render):
     xml, _ = satb_render
     plain = mido.MidiFile(file=io.BytesIO(engrave.midi_bytes(xml)))

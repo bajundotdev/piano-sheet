@@ -29,8 +29,8 @@ function noteBuffer(pitch: number): Promise<AudioBuffer> {
   return b;
 }
 
-/** Play several notes together for `seconds`, with a short release. */
-export async function playNotes(pitches: number[], seconds = 0.9): Promise<void> {
+/** Play several notes together for `seconds`, with a short release. `percents` is each note's volume. */
+export async function playNotes(pitches: number[], seconds = 0.9, percents: number[] = []): Promise<void> {
   if (!pitches.length) return;
   const ac = audioCtx();
   const [loaded] = await Promise.all([
@@ -39,13 +39,14 @@ export async function playNotes(pitches: number[], seconds = 0.9): Promise<void>
   ]);
   const t = ac.currentTime + 0.01;
   const level = Math.min(0.9, 1.6 / Math.sqrt(pitches.length + 1));
-  for (const buf of loaded) {
+  for (const [i, buf] of loaded.entries()) {
     if (!buf) continue;
+    const peak = level * Math.max(0.01, (percents[i] ?? 100) / 100) ** 2; // the same curve as the piano's volume
     const src = ac.createBufferSource();
     src.buffer = buf;
     const g = ac.createGain();
-    g.gain.setValueAtTime(level, t);
-    g.gain.setValueAtTime(level, t + seconds);
+    g.gain.setValueAtTime(peak, t);
+    g.gain.setValueAtTime(peak, t + seconds);
     g.gain.exponentialRampToValueAtTime(0.0001, t + seconds + 0.35);
     src.connect(g).connect(ac.destination);
     src.addEventListener("ended", () => {

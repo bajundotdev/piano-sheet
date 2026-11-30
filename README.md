@@ -8,13 +8,13 @@ Open MusicXML, MXL, ABC, MEI or Humdrum (or a PNG/JPG/PDF scan read with `homr` 
 - **Correct a misread note on the sheet:** the pencil (or `E`) turns on editing. Click a note, then drag it or use the arrow keys, `1`–`6` for its length, `.` for a dot, `#` `b` `n`, `R` for a rest, `T` for a tie, Enter to add a note, Delete to remove it, or a piano key for its pitch. **Place** (`A`) puts notes where you click: the height gives the pitch, the place in the bar the beat, in the upper or the lower voice (`V`), and on a note of that voice it makes a chord (`C`). Beams join or split with `J`, stems turn with `S`, Shift+`T` ties a chord, and a misread clef or key is put right from a bar on without moving the notes. It shows whether the bar adds up, and every step can be undone. For a scan, the bar as it is printed stands beside the sheet (`P`).
 - **Play expressively or straight:** toggle **Expressive rendition** in the Audio panel to shape 16-layer Salamander velocities, melody voicing, `<wedge>` hairpins, `rit.`/`accel.`/`<fermata>` tempo curves, ornaments, and harmonic `CC64` sustain pedaling from score markings — with beat-locked `timemap` sync and detected annotation pills (`Allegro`, `dolce`, `cresc.`, `rit.`, `Ped.`).
 - **Offload heavy AI to an NVIDIA GPU worker (`rog/`):** the Mac container defaults to lean `WITH_OMR=0` and streams scan OMR + `RapidOCR` + `Ollama` `Qwen2.5-VL` grounding and neural phrasing to `ROG_AI_URL` (`http://rog-ai:8090`), falling back instantaneously (`<20 ms`) to local `CPJKU/partitura` rules when the GPU host is offline.
-- **Mix parts:** mute or solo any staff, or pick Everything / Voices only / Piano only. The piano re-renders without the muted staves, and they dim on the score.
+- **Mix parts:** set each staff's volume, mute or solo it, or pick Everything / Voices only / Piano only. The piano re-renders with the new mix, and silent staves dim on the score.
 - **Hear notes:** click one to hear it (or its chord). Shift-click hears every part at that beat. The keyboard strip plays too.
 - **Re-clef:** set any staff to treble, treble 8vb, soprano, mezzo, alto, tenor, baritone or bass clef. Four choir clef layouts are included.
 - **Transpose** by semitone, or pick the target key.
 - **Sing along:** the microphone tuner shows your pitch and cents against the chosen part's current note.
 - **Use a recording** in place of the piano; the score follows it from bar 1.
-- **Export** WAV, MIDI (both respect transpose, mutes, and the Expressive/Straight toggle), MusicXML and SVG.
+- **Export** WAV, MIDI (both respect transpose, mutes, volumes, and the Expressive/Straight toggle), MusicXML and SVG.
 
 ## Run
 
@@ -80,8 +80,8 @@ Set `WITH_OMR=1` only if you want standalone CPU OMR baked directly into the Mac
 | `PATCH /api/scores/{id}` `{name}` | Rename a saved score |
 | `DELETE /api/scores/{id}` | Delete a score, its uploaded file and its cached audio, for good |
 | `GET /api/scores/{id}/render?transpose=&width=&scale=&clefs=2:alto,3:tenor&expressive=true` | SVG pages, warped/straight `timemap`, pitches, staves, note→staff map |
-| `GET /api/scores/{id}/audio.wav?transpose=&mute=5,6&expressive=true` | FluidSynth mix, cached per transpose + mute + expressive mode |
-| `GET /api/scores/{id}/score.mid?transpose=&mute=&expressive=true` | Expressive or straight MIDI |
+| `GET /api/scores/{id}/audio.wav?transpose=&mute=5,6&levels=1:40,3:75&expressive=true` | FluidSynth mix (`levels` is staff:percent), cached per transpose + mute + levels + expressive mode; the last four mixes with levels are kept |
+| `GET /api/scores/{id}/score.mid?transpose=&mute=&levels=&expressive=true` | Expressive or straight MIDI |
 | `GET /api/scores/{id}/info` | Title, composer, key, time, BPM, range, detected `annotations`, and for scans `checkBars`: bars that don't add up |
 | `GET /api/scores/{id}/print`, `…/print/{page}.jpg` | Where every bar of a scan stands on its pages, and the pages as pictures |
 | `POST /api/scores/{id}/edit` | Get a MusicXML score or a scan ready for corrections: every note gets an id, and the reading is kept |

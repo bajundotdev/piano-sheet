@@ -2493,10 +2493,20 @@ def _build_warped_timemap(
     return out, duration_ms
 
 
-def _staff_channel(staff_index_zero_based: int) -> int:
+def staff_channel(staff_index_zero_based: int) -> int:
     # Skip MIDI channel 9 (GM percussion)
     ch = staff_index_zero_based % 15
     return ch if ch < 9 else ch + 1
+
+
+VOLUME_CC = 7
+VOLUME_FULL = 100  # the General MIDI default, i.e. how loud a staff is without a volume message
+
+
+def set_track_volume(track: mido.MidiTrack, channel: int, percent: int) -> None:
+    """Make one staff quieter: channel volume at the start of its track, so it keeps its dynamics and touch."""
+    value = round(VOLUME_FULL * percent / 100)
+    track.insert(0, mido.Message("control_change", channel=channel, control=VOLUME_CC, value=value, time=0))
 
 
 def _ornament_subevents(n: NoteEvent, tempo_map: TempoMap) -> list[tuple[int, int, int, int]]:
@@ -2555,6 +2565,7 @@ def render_expressive_midi(
     plan: PerformancePlan,
     staves: list[dict[str, Any]],
     mute: frozenset[int] = frozenset(),
+    levels: dict[int, int] | None = None,
 ) -> bytes:
     mid = mido.MidiFile(type=1, ticks_per_beat=TICKS_PER_BEAT)
 
@@ -2581,7 +2592,7 @@ def render_expressive_midi(
 
     for idx, s_info in enumerate(staff_list):
         staff_n = int(s_info["n"])
-        ch = _staff_channel(idx)
+        ch = staff_channel(idx)
         is_muted = staff_n in mute
 
         tr = mido.MidiTrack()
@@ -2620,6 +2631,8 @@ def render_expressive_midi(
             msg.time = max(0, ev_tk - cur_tk)
             tr.append(msg)
             cur_tk = max(cur_tk, ev_tk)
+        if levels and staff_n in levels:
+            set_track_volume(tr, ch, levels[staff_n])
 
     if mid.tracks:
         longest = max(mid.tracks, key=lambda t: sum(m.time for m in t))

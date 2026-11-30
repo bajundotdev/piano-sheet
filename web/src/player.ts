@@ -7,7 +7,7 @@ import { activeKeyList, drawFalling, paintKeys } from "./keyboard";
 import { followKeys } from "./keysize";
 import { initLoop, isLooping, loopJump } from "./loop";
 import { noteName } from "./music";
-import { audibleStaff, labelFor, mixParams, mutedList, state } from "./state";
+import { audibleStaff, labelFor, mixParams, state } from "./state";
 import { setTarget } from "./tuner";
 
 const TEMPO_STEPS = [50, 60, 70, 75, 80, 85, 90, 95, 100, 105, 110, 120, 135, 150, 175];
@@ -40,7 +40,15 @@ export function setAudio(
   if (!state.soundfont) return;
   if (!el.audio.paused) el.audio.pause();
   el.audio.src = api.audioUrl(state.id, mixParams());
-  setStatus(mutedList().length ? "Re-rendering the piano without the muted parts…" : "Preparing the piano…", "busy");
+  const mix = mixParams();
+  setStatus(
+    Object.keys(mix.levels).length
+      ? "Re-rendering the piano at the new volumes…"
+      : mix.mute.length
+        ? "Re-rendering the piano without the muted parts…"
+        : "Preparing the piano…",
+    "busy",
+  );
   el.audio.load();
   state.pending = { resumeAt, wasPlaying };
 }

@@ -27,6 +27,8 @@ export const state = {
   // Mix and layout
   muted: new Set<number>(),
   solo: null as number | null,
+  /** Volume of a staff in percent; a staff not in here plays at 100. */
+  levels: {} as Record<number, number>,
   clefs: {} as Record<number, string>,
   colour: {} as Record<number, PartColour>,
 
@@ -44,27 +46,21 @@ export const state = {
   pageCount: 1,
 };
 
-export const audibleStaff = (n: number): boolean => (state.solo != null ? n === state.solo : !state.muted.has(n));
-export const mutedList = (): number[] => state.staves.map((s) => s.n).filter((n) => !audibleStaff(n));
+export const levelOf = (n: number): number => state.levels[n] ?? 100;
+/** Not muted by M, S or a preset. */
+export const switchedOn = (n: number): boolean => (state.solo != null ? n === state.solo : !state.muted.has(n));
+export const audibleStaff = (n: number): boolean => switchedOn(n) && levelOf(n) > 0;
+const mutedList = (): number[] => state.staves.map((s) => s.n).filter((n) => !audibleStaff(n));
 
 export const mixParams = (extra: { download?: boolean } = {}) => ({
   transpose: state.transpose,
   mute: mutedList(),
+  levels: Object.fromEntries(
+    state.staves.filter((s) => audibleStaff(s.n) && levelOf(s.n) < 100).map((s) => [s.n, levelOf(s.n)]),
+  ) as Record<number, number>,
   expressive: state.expressive,
   ...extra,
 });
-
-/** Query string for audio/MIDI: transpose, current mute set, and expressive mode. */
-export function mixQuery(extra: Record<string, string> = {}): string {
-  const p = new URLSearchParams();
-  if (state.transpose) p.set("transpose", String(state.transpose));
-  const muted = mutedList();
-  if (muted.length) p.set("mute", muted.join(","));
-  if (!state.expressive) p.set("expressive", "false");
-  for (const [k, v] of Object.entries(extra)) p.set(k, v);
-  const s = p.toString();
-  return s ? `?${s}` : "";
-}
 
 export const isPianoLabel = (s: Staff): boolean => /pian|pno|keyboard|\b[rl]h\b/i.test(s.label ?? "");
 

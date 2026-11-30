@@ -228,10 +228,12 @@ def midi_bytes(
     *,
     transpose: int = 0,
     mute: frozenset[int] = frozenset(),
+    levels: dict[int, int] | None = None,
     expressive: bool = True,
 ) -> bytes:
     """Render score MIDI. Track 0 holds the tempo curve and track n holds staff n; muted staves get
-    their note-ons at velocity 0 so every timing and controller event stays in place."""
+    their note-ons at velocity 0 so every timing and controller event stays in place. `levels` maps a
+    staff to its volume in percent; staves it leaves out play at 100."""
     tk = _toolkit(_transpose_opt(transpose))
     _load(tk, path)
     b64 = tk.renderToMIDI()
@@ -248,9 +250,14 @@ def midi_bytes(
         plan = expressive_mod.build_performance_plan(
             path, mei, timemap, pitches, note_staff, staves, transpose=transpose
         )
-        return expressive_mod.render_expressive_midi(plan, staves, mute=mute)
+        return expressive_mod.render_expressive_midi(plan, staves, mute=mute, levels=levels)
     mid = mido.MidiFile(file=io.BytesIO(base64.b64decode(b64)))
     for n, track in enumerate(mid.tracks):
+        if n and (mute or levels):
+            # Verovio gives the staves of one part the same channel. A mixed staff needs its own: volume is set per
+            # channel, and a muted note would cut short the same key held in the other hand.
+            channel = expressive_mod.staff_channel(n - 1)
+            track[:] = [m.copy(channel=channel) if hasattr(m, "channel") else m for m in track]
         has_reverb = any(m.type == "control_change" and m.control == 91 for m in track)
         channels: list[int] = []
         for i, msg in enumerate(track):
@@ -265,6 +272,8 @@ def midi_bytes(
         if not has_reverb and channels:
             for ch in reversed(channels):
                 track.insert(0, mido.Message("control_change", channel=ch, control=91, value=REVERB_SEND, time=0))
+        if n and levels and n in levels:
+            expressive_mod.set_track_volume(track, expressive_mod.staff_channel(n - 1), levels[n])
     if mid.tracks:
         longest = max(mid.tracks, key=lambda t: sum(m.time for m in t))
         longest.append(mido.MetaMessage("marker", text="tail", time=int(mid.ticks_per_beat * TAIL_BEATS)))

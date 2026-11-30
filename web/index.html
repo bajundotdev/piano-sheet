@@ -165,6 +165,7 @@
               <button type="button" class="chip" data-preset="piano">Piano only</button>
             </div>
             <ul id="parts" class="divide-y divide-line rounded-xl border border-line"></ul>
+            <button type="button" id="reset-volumes" class="chip" hidden>All volumes to 100%</button>
             <label class="block space-y-1.5" id="clef-layout-field" hidden>
               <span class="field-label">Choir clefs</span>
               <select id="clef-layout" class="select">
@@ -175,7 +176,7 @@
                 <option value="mezzo,alto,tenor,baritone">C clefs throughout</option>
               </select>
             </label>
-            <p class="text-xs leading-relaxed text-ink-soft">Muting a part re-renders the piano without it. Click a note to hear it; Shift-click to hear every part at that beat.</p>
+            <p class="text-xs leading-relaxed text-ink-soft">The sliders set how loud each staff plays; muting leaves it out. The piano re-renders with either. Click a note to hear it; Shift-click to hear every part at that beat.</p>
           </div>
         </section>
 

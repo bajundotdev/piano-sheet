@@ -33,6 +33,8 @@ export interface RenderParams {
 export interface MixParams {
   transpose?: number;
   mute?: number[];
+  /** Volume per staff in percent, only those below 100. */
+  levels?: Record<number, number>;
   expressive?: boolean;
   download?: boolean;
 }
@@ -41,6 +43,8 @@ function buildMixQuery(opts: MixParams = {}): string {
   const p = new URLSearchParams();
   if (opts.transpose) p.set("transpose", String(opts.transpose));
   if (opts.mute?.length) p.set("mute", opts.mute.join(","));
+  const levels = Object.entries(opts.levels ?? {}).map(([n, v]) => `${n}:${v}`);
+  if (levels.length) p.set("levels", levels.join(","));
   if (opts.expressive === false) p.set("expressive", "false");
   if (opts.download) p.set("download", "true");
   const s = p.toString();

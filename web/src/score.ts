@@ -10,7 +10,7 @@ import { refreshLoop } from "./loop";
 import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "./music";
 import { pause, pianoSourceText, seekTo, setAudio, showMeasure, showNowPlaying, showTempo, tick, usePiano } from "./player";
 import {
-  assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, mixParams, mutedList, state,
+  assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, levelOf, mixParams, state, switchedOn,
 } from "./state";
 import { setTarget } from "./tuner";
 import type { Rendered, ScoreInfo, ScoreMeta, TimemapEntry } from "./types";
@@ -35,6 +35,7 @@ export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {})
   renderAnnotations();
   state.muted = new Set();
   state.solo = null;
+  state.levels = {};
   state.clefs = {};
   el.clefLayout.value = "";
   if (!keepTranspose) {
@@ -358,16 +359,37 @@ function buildParts(): void {
         if (state.solo != null) el.tunerStaff.value = String(s.n);
         mixChanged();
       });
+      const volume = h("input", { type: "range", min: "0", max: "100", step: "5", class: "min-w-0 flex-1 accent-accent" });
+      volume.value = String(levelOf(s.n));
+      volume.setAttribute("aria-label", `Volume of ${name}`);
+      volume.title = "Volume. Double-click for 100%";
+      const shown = h("output", { class: "w-10 text-right text-xs text-ink-soft tabular-nums" });
+      const setVolume = (percent: number) => {
+        if (percent < 100) state.levels[s.n] = percent;
+        else delete state.levels[s.n];
+        syncPartButtons();
+      };
+      volume.addEventListener("input", () => setVolume(Number(volume.value)));
+      volume.addEventListener("change", () => mixChanged()); // once the slider is let go: the piano is rendered again
+      volume.addEventListener("dblclick", () => {
+        setVolume(100);
+        mixChanged();
+      });
       const dot = h("span", { class: "size-2.5 shrink-0 rounded-full" });
       dot.style.background = colourVar(s.n);
       const li = h(
         "li",
-        { class: "flex items-center gap-2 px-3 py-2 transition-opacity" },
-        dot,
-        h("span", { class: "min-w-0 flex-1 truncate text-sm font-semibold", title: name, textContent: name.replace(/\s*\(.*\)$/, "") }),
-        clef,
-        mute,
-        solo,
+        { class: "grid gap-1.5 px-3 py-2 transition-opacity" },
+        h(
+          "div",
+          { class: "flex min-w-0 items-center gap-2" },
+          dot,
+          h("span", { class: "min-w-0 flex-1 truncate text-sm font-semibold", title: name, textContent: name.replace(/\s*\(.*\)$/, "") }),
+          clef,
+          mute,
+          solo,
+        ),
+        h("div", { class: "flex items-center gap-2" }, volume, shown),
       );
       li.dataset.n = String(s.n);
       return li;
@@ -383,8 +405,13 @@ function syncPartButtons(): void {
     mute?.setAttribute("aria-pressed", String(state.muted.has(n)));
     solo?.setAttribute("aria-pressed", String(state.solo === n));
     li.classList.toggle("opacity-45", !audibleStaff(n));
+    const volume = li.querySelector<HTMLInputElement>("input[type=range]");
+    const shown = li.querySelector("output");
+    if (volume) volume.value = String(levelOf(n));
+    if (shown) shown.value = `${levelOf(n)}%`;
   }
-  const muted = mutedList();
+  el.resetVolumes.hidden = !Object.keys(state.levels).length;
+  const muted = state.staves.map((s) => s.n).filter((n) => !switchedOn(n));
   for (const b of el.partPresets.querySelectorAll<HTMLButtonElement>("button")) {
     const want = state.staves.filter((s) =>
       b.dataset.preset === "voices" ? isPianoLabel(s) : b.dataset.preset === "piano" ? !isPianoLabel(s) : false,
@@ -423,6 +450,10 @@ export function initParts(): void {
         .filter((s) => (preset === "voices" ? isPianoLabel(s) : preset === "piano" ? !isPianoLabel(s) : false))
         .map((s) => s.n),
     );
+    mixChanged();
+  });
+  el.resetVolumes.addEventListener("click", () => {
+    state.levels = {};
     mixChanged();
   });
   el.clefLayout.addEventListener("change", () => {
@@ -527,7 +558,9 @@ export function hear(entries: { pitch: number; staff?: number }[], seconds = 0.9
     setStatus("The grand piano SoundFont is still downloading.", "busy");
     return;
   }
-  void playNotes(entries.map((x) => x.pitch), seconds);
+  // Several parts together sound as they are mixed; a single part is heard in full
+  const mixed = new Set(entries.map((x) => x.staff)).size > 1;
+  void playNotes(entries.map((x) => x.pitch), seconds, mixed ? entries.map((x) => (x.staff ? levelOf(x.staff) : 100)) : []);
   if (el.audio.paused) {
     paintKeys(entries.map((x) => ({ pitch: x.pitch, cls: x.staff ? state.colour[x.staff] : undefined })));
     clearTimeout(flash);
@@ -543,7 +576,8 @@ export function updateExportLinks(): void {
   if (!state.id || !state.meta) return;
   const base = `/api/scores/${state.id}`;
   const t = state.transpose ? ` (${state.transpose > 0 ? "+" : ""}${state.transpose})` : "";
-  const mix = mutedList().length ? ", without muted parts" : "";
+  const { mute, levels } = mixParams();
+  const mix = (mute.length ? ", without muted parts" : "") + (Object.keys(levels).length ? ", at your volumes" : "");
   const mode = state.expressive ? "" : ", straight tempo";
   const item = (href: string, label: string, hint: string) =>
     h("a", { class: "menu-item flex-col items-start gap-0", href, download: "" }, h("span", { class: "font-semibold" }, label), h("span", { class: "text-xs text-ink-soft" }, hint));
