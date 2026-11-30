@@ -5,6 +5,7 @@ import { api } from "../services/api";
 import { el, h, setStatus, statusIs } from "../core/dom";
 import { activeKeyList, drawFalling, paintKeys } from "./keyboard";
 import { followKeys } from "./keysize";
+import { showBar } from "./bars";
 import { initLoop, isLooping, loopJump } from "./loop";
 import { noteName } from "../core/music";
 import { moving, playhead } from "../core/playhead";
@@ -235,8 +236,8 @@ function stepTempo(dir: number): void {
 
 export function showTempo(): void {
   const bpm = state.info?.bpm;
-  el.tempoVal.value = bpm ? `♩ = ${Math.round((bpm * rate) / 100)}` : `${rate}%`;
-  el.tempoVal.title = `${rate}% of the written tempo`;
+  el.tempoVal.value = `${rate}%`;
+  el.tempoVal.title = `${rate}% of the written tempo${bpm ? `: ${Math.round((bpm * rate) / 100)} quarter notes a minute` : ""}`;
   el.tempoDown.disabled = rate <= TEMPO_STEPS[0]!;
   el.tempoUp.disabled = rate >= TEMPO_STEPS[TEMPO_STEPS.length - 1]!;
 }
@@ -313,7 +314,8 @@ let band: HTMLDivElement | null = null;
 
 export function showMeasure(id: string | null): void {
   const n = id ? state.measureNo.get(id) : undefined;
-  el.measureLabel.textContent = n ? `Measure ${n}` : "";
+  el.measureLabel.textContent = n ? `Bar ${n}` : "";
+  showBar(id);
   const node = id ? state.nodes.get(id) : undefined;
   const page = node?.closest<HTMLElement>(".page");
   if (!node || !page || !el.band.checked) {

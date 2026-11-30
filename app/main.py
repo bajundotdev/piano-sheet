@@ -19,14 +19,14 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi import Path as Path_
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import abc, analysis, barcheck, config, edit, engrave, omr, place, printed, silent, staffnames, synth
+from . import abc, access, analysis, barcheck, config, edit, engrave, omr, place, printed, silent, staffnames, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
@@ -53,7 +53,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     _sweep_temp_files()
 
 
-app = FastAPI(title="Sheet Piano", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Sheet Piano", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 SCORES_DIR.mkdir(parents=True, exist_ok=True)
 
 _locks: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
@@ -187,7 +187,38 @@ def _safe_name(filename: str | None) -> tuple[str, str]:
     return (p.stem[:120] or "score"), p.suffix.lower()
 
 
+# ---------- who is there ----------
+
+
+def _role(request: Request) -> str:
+    return request.scope.get("role", access.GUEST)
+
+
+Role = Annotated[str, Depends(_role)]
+
+
+def _shared(score_id: str) -> bool:
+    """Whether guests may have a score. Samples are for everyone; anything else once the admin has shared it."""
+    try:
+        meta = _meta(_score_dir(score_id))
+    except (HTTPException, OSError, ValueError):
+        return False
+    return bool(meta.get("shared")) and not meta.get("unread")
+
+
+def _for(role: str, meta: dict[str, Any]) -> dict[str, Any]:
+    """What a role is told about a score."""
+    if role == access.ADMIN:
+        return meta
+    return {k: meta[k] for k in ("id", "name", "format", "origin", "renamed", "created") if k in meta} | {"source": ""}
+
+
 # ---------- API ----------
+
+
+@app.get("/api/session")
+def session(role: Role) -> JSONResponse:
+    return JSONResponse({"role": role}, headers={"Cache-Control": "no-store"})
 
 
 def _ai_worker_status(force: bool = False) -> dict[str, Any]:
@@ -207,7 +238,9 @@ def _ai_worker_status(force: bool = False) -> dict[str, Any]:
 
 
 @app.get("/api/health")
-def health() -> dict[str, Any]:
+def health(role: Role) -> dict[str, Any]:
+    if role != access.ADMIN:
+        return {"ok": True, "soundfont": {"ready": synth.soundfont_ready()}, "expressive": True}
     return {
         "ok": True,
         "soundfont": {"ready": synth.soundfont_ready(), "file": SOUNDFONT.name},
@@ -241,11 +274,37 @@ def samples() -> list[dict[str, str]]:
     ]
 
 
+def _sample_for_all(f: Path) -> dict[str, Any]:
+    """The one copy of a sample that all guests open; the admin gets copies to change."""
+    data = f.read_bytes()
+    score_id = hashlib.blake2b(b"sample\0" + f.name.encode() + b"\0" + data, digest_size=16).hexdigest()
+    with _lock(f"sample:{score_id}"):
+        d = SCORES_DIR / score_id
+        if (d / "meta.json").exists():
+            return _meta(d)
+        d.mkdir(parents=True, exist_ok=True)
+        ext = f.suffix.lower()
+        _write_bytes_atomic(d / f"source{ext}", data)
+        meta = {
+            "id": score_id,
+            "name": _sample_title(f),
+            "format": NOTATION_EXT[ext],
+            "origin": "sample",
+            "source": f"source{ext}",
+            "created": datetime.now(UTC).isoformat(timespec="seconds"),
+            "shared": True,
+        }
+        _write_meta(d, meta)
+        return meta
+
+
 @app.post("/api/samples/{file}")
-def open_sample(file: str) -> dict[str, Any]:
+def open_sample(file: str, role: Role) -> dict[str, Any]:
     f = (SAMPLES_DIR / file).resolve()
     if f.parent != SAMPLES_DIR.resolve() or not f.is_file() or f.suffix.lower() not in NOTATION_EXT:
         raise HTTPException(404, "Unknown sample")
+    if role != access.ADMIN:
+        return _for(role, _sample_for_all(f))
     return _create(_sample_title(f), f.suffix.lower(), f.read_bytes(), "sample")
 
 
@@ -463,15 +522,19 @@ def update_text(score_id: str, body: TextScore) -> dict[str, Any]:
 
 
 @app.get("/api/scores")
-def saved_scores() -> list[dict[str, Any]]:
-    """Everything opened or written so far, newest first. Samples are listed only once they've been edited."""
+def saved_scores(role: Role) -> list[dict[str, Any]]:
+    """Everything opened or written so far, newest first; for guests what is shared. Samples are listed only once they've
+    been edited."""
     with _scans_lock:
         reading = {v["scoreId"] for v in _scans.values() if v["status"] == "running"}
     rows = []
     for d, meta in _all_meta():
         if meta["origin"] == "sample" and not meta.get("edited"):
             continue
-        row = {k: meta[k] for k in ("id", "name", "format", "origin", "scan", "error", "created") if k in meta}
+        if role != access.ADMIN and (not meta.get("shared") or meta.get("unread")):
+            continue
+        told = ("scan", "error", "shared") if role == access.ADMIN else ()
+        row = {k: meta[k] for k in ("id", "name", "format", "origin", "created", *told) if k in meta}
         if "created" not in row:  # kept before the date was recorded
             kept = d / Path(meta.get("scan") or meta["source"]).name
             stamp = (kept if kept.exists() else d / "meta.json").stat().st_mtime
@@ -497,6 +560,23 @@ def rename_score(score_id: str, body: Rename) -> dict[str, Any]:
                 v["name"] = f"{body.name}{Path(meta['scan']).suffix}"
                 if "score" in v:
                     v["score"] = meta
+    return meta
+
+
+class Share(BaseModel):
+    shared: bool
+
+
+@app.put("/api/scores/{score_id}/shared")
+def share_score(score_id: str, body: Share) -> dict[str, Any]:
+    """Let guests see a score, or not any more."""
+    with _lock(score_id):
+        d = _score_dir(score_id)
+        meta = _meta(d)
+        if body.shared and meta.get("unread"):
+            raise HTTPException(409, "This scan hasn't been read yet.")
+        meta["shared"] = body.shared
+        _write_meta(d, meta)
     return meta
 
 
@@ -754,8 +834,8 @@ def undo_or_redo(score_id: str, direction: Literal["undo", "redo"]) -> dict[str,
 
 
 @app.get("/api/scores/{score_id}")
-def get_score(score_id: str) -> dict[str, Any]:
-    return _meta(_score_dir(score_id))
+def get_score(score_id: str, role: Role) -> dict[str, Any]:
+    return _for(role, _meta(_score_dir(score_id)))
 
 
 @app.get("/api/scores/{score_id}/text")
@@ -809,17 +889,18 @@ def thumbnail(score_id: str) -> FileResponse:
 
 
 @app.get("/api/scores/{score_id}/info")
-def info(score_id: str) -> dict[str, Any]:
+def info(score_id: str, role: Role) -> dict[str, Any]:
     d = _score_dir(score_id)
     try:
         facts = analysis.describe(_notation(d))
-        if _meta(d)["origin"] == "omr":
+        if role == access.ADMIN and _meta(d)["origin"] == "omr":
             facts["checkBars"] = _wrong_bars(_source(d))
         return facts
     except HTTPException as exc:
         return {"error": exc.detail}
     except Exception as exc:  # music21 raises many exception types for odd input
-        return {"error": f"Couldn't analyse this score: {exc}"}
+        log.warning("Score %s couldn't be analysed: %s", score_id, exc)
+        return {"error": f"Couldn't analyse this score: {exc}" if role == access.ADMIN else "Couldn't analyse this score."}
 
 
 def _wrong_bars(source: Path) -> list[dict[str, Any]]:
@@ -876,7 +957,7 @@ def _mix_key(
 def _engine_id() -> str:
     """What decides how a score sounds, apart from the score: this code, its libraries and the piano."""
     h = hashlib.blake2b(digest_size=8)
-    for module in (engrave, engrave.expressive_mod, synth):
+    for module in (engrave, engrave.expressive_mod, engrave.gracetime, synth):
         h.update(Path(module.__file__).read_bytes())
     for package in ("verovio", "partitura"):
         h.update(importlib.metadata.version(package).encode())
@@ -902,16 +983,18 @@ def _drop_old_mixes(d: Path, transpose: int, expressive: bool) -> None:
 
 
 KEPT_VOLUME_MIXES = 4  # per score and file type; a long score's WAV is some 75 MB and sliders make many
+KEPT_MIXES = 12  # with other keys or without some parts
 
 
 def _used_mix(path: Path) -> None:
-    """Keep only the volume mixes used last. Other mixes are few and stay."""
-    if "_v" not in path.stem:
+    """Keep only the mixes used last, and the score as it is written."""
+    if path.stem in ("cache_t0", "cache_t0_straight"):
         return
     os.utime(path, (time.time(), path.stat().st_mtime))  # not mtime: the ETag comes from it
-    mixes = sorted(path.parent.glob(f"cache_t*_v*{path.suffix}"), key=lambda p: p.stat().st_atime, reverse=True)
-    for old in mixes[KEPT_VOLUME_MIXES:]:
-        old.unlink(missing_ok=True)
+    mixes = [(p.stat().st_atime, p) for p in path.parent.glob(f"cache_t*{path.suffix}") if p.stem not in ("cache_t0", "cache_t0_straight")]
+    for volume, keep in ((True, KEPT_VOLUME_MIXES), (False, KEPT_MIXES)):
+        for _, old in sorted((m for m in mixes if ("_v" in m[1].stem) == volume), reverse=True)[keep:]:
+            old.unlink(missing_ok=True)
 
 
 def _midi(
@@ -1082,6 +1165,15 @@ class _CacheUIMiddleware:
 
 
 app.add_middleware(_CacheUIMiddleware)
+_INDEX = WEB_DIR / "index.html"
+app.add_middleware(
+    access.AccessMiddleware,
+    admin_port=config.ADMIN_PORT,
+    admin_hosts=config.ADMIN_HOSTS,
+    shared=_shared,
+    page_policy=access.page_policy(_INDEX.read_text(encoding="utf-8")) if _INDEX.is_file() else "",
+    jobs=config.GUEST_JOBS,
+)
 
 
 def _mount_frontend(target_app: FastAPI, directory: Path) -> None:

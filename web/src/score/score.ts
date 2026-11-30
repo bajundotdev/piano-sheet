@@ -1,5 +1,6 @@
 // Opening, engraving and arranging a score: render, parts mixer, clefs, key, info and exports.
 
+import { isAdmin } from "../core/access";
 import { api, postJson } from "../services/api";
 import { playNotes } from "./audition";
 import { el, h, setStatus, statusIs } from "../core/dom";
@@ -58,8 +59,8 @@ export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {})
   el.title.textContent = meta.name;
   document.title = `${meta.name} · Sheet Piano`;
   el.facts.textContent = meta.origin === "omr" ? "Read from a scan with homr. Check it against the original." : "";
-  el.tabAbc.hidden = meta.format !== "abc";
-  if (meta.format === "abc") {
+  el.tabAbc.hidden = meta.format !== "abc" || !isAdmin();
+  if (meta.format === "abc" && isAdmin()) {
     el.editor.value = (await api<{ text: string }>(`/api/scores/${meta.id}/text`)).text;
   } else {
     el.editor.value = "";
@@ -444,7 +445,7 @@ function buildParts(): void {
       const dot = colourInput(s.n, name);
       const li = h(
         "li",
-        { class: "grid gap-1.5 px-3 py-2 transition-opacity" },
+        { class: "grid grid-cols-1 gap-1.5 px-3 py-2 transition-opacity" },
         h(
           "div",
           { class: "flex min-w-0 items-center gap-2" },
@@ -465,6 +466,7 @@ function buildParts(): void {
 /** The name of a staff; a click turns it into a field. */
 function nameButton(n: number, name: string): HTMLElement {
   const plain = state.staves.find((s) => s.n === n)?.name ?? name.replace(/\s*\(.*\)$/, "");
+  if (!isAdmin()) return h("span", { class: "staff-name", title: name }, plain);
   const b = h("button", { type: "button", class: "staff-name", title: `${name}. Click to rename` }, plain);
   b.setAttribute("aria-label", `Rename ${name}`);
   b.addEventListener("click", () => {
@@ -712,7 +714,7 @@ export function hear(entries: { pitch: number; staff?: number }[], seconds = 0.9
 // ---------- exports ----------
 
 export function updateExportLinks(): void {
-  if (!state.id || !state.meta) return;
+  if (!state.id || !state.meta || !isAdmin()) return;
   const base = `/api/scores/${state.id}`;
   const t = state.transpose ? ` (${state.transpose > 0 ? "+" : ""}${state.transpose})` : "";
   const { mute, levels } = mixParams();

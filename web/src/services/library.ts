@@ -38,6 +38,12 @@ export async function removeScore(id: string): Promise<void> {
   libraryChanged.emit();
 }
 
+/** Let guests see a score, or not any more. */
+export async function shareScore(id: string, shared: boolean): Promise<void> {
+  await postJson<ScoreMeta>(`/api/scores/${id}/shared`, { shared }, "PUT");
+  library.set({ ...library.get(), rows: library.get().rows.map((r) => (r.id === id ? { ...r, shared } : r)) });
+}
+
 export const thumbUrl = (r: SavedScore): string => `/api/scores/${r.id}/thumb.svg`;
 
 // ---------- when each was last opened on this device ----------

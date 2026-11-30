@@ -2,6 +2,7 @@
 
 import "./styles/index.css";
 
+import { isAdmin } from "./core/access";
 import { initShortcuts, register } from "./core/commands";
 import { el, setStatus, statusIs } from "./core/dom";
 import { inspectorOpen, mode, scoreOnly, setInspector } from "./core/layout";
@@ -10,9 +11,10 @@ import { go, initRouter, route } from "./core/router";
 import { playhead } from "./core/playhead";
 import { shownStaff, state } from "./core/state";
 import { audioCtx, initAudio } from "./score/audition";
+import { barsRedrawn, initBars } from "./score/bars";
 import { showChecks } from "./score/check";
-import { editPitch, editRedrawn, initEdit } from "./score/edit";
-import { gameKey, gameRedrawn, initGame, isPlaying } from "./score/game";
+import { editBar, editPitch, editRedrawn, initEdit } from "./score/edit";
+import { gameGoTo, gameKey, gameRedrawn, initGame, isPlaying } from "./score/game";
 import { buildKeyboard, drawFalling, invalidatePalette } from "./score/keyboard";
 import { initKeySize } from "./score/keysize";
 import { setLayout } from "./score/layouts";
@@ -25,6 +27,7 @@ import { checkWorker, describeWorker, loadHealth, status } from "./services/heal
 import { refreshLibrary, renamed } from "./services/library";
 import { initOpen, openById } from "./services/open";
 import { initScans } from "./services/scans";
+import { loadSession } from "./services/session";
 import type { ScoreMeta } from "./services/types";
 import { showHelp } from "./views/help";
 import { initHome } from "./views/home";
@@ -142,19 +145,41 @@ function initCommands(): void {
     { id: "layout-wide", title: "One line, without end", keys: ["shift+w"], hint: "Shift W", group: "Score", when: onScore, run: () => setLayout("wide") },
     { id: "layout-tall", title: "One page, without end", keys: ["shift+h"], hint: "Shift H", group: "Score", when: onScore, run: () => setLayout("tall") },
     { id: "full", title: "Full screen", keys: ["f"], group: "Score", when: onScore, run: toggleFullScreen },
-    { id: "search", title: "Search projects", keys: ["/"], group: "Everywhere", run: searchProjects },
+    { id: "search", title: "Search", keys: ["/"], group: "Everywhere", run: searchProjects },
     { id: "help", title: "Shortcuts", keys: ["?"], group: "Everywhere", run: showHelp },
-    ...[
+    ...(isAdmin() ? [
       ["Length, whole to thirty-second", "1–6"], ["Dot", "."], ["Triplet, duplet", "X, Shift X"], ["Place notes", "A"], ["Upper or lower voice", "V"],
       ["Sharp, flat, natural", "# B N"], ["Up, down; by an octave with Shift", "↑ ↓"], ["Rest or note", "R"], ["Chord note above, below", "C, Shift C"],
-      ["Slur", "U"], ["Grace note; its stroke", "Q, /"], ["Tie, tie the whole chord", "T, Shift T"], ["Beam", "J"], ["Turn the stem", "S"], ["Add, delete", "Enter, Delete"],
+      ["Slur", "U"], ["Fermata, breath mark", "H ,"], ["Staccato, tenuto, accent, marcato", "' _ > ^"], ["Grace note; its stroke", "Q, /"], ["Tie, tie the whole chord", "T, Shift T"], ["Beam", "J"], ["Turn the stem", "S"], ["Add, delete", "Enter, Delete"],
       ["Undo, redo", "Cmd/Ctrl Z, Shift"], ["The printed bar", "P"], ["Next and previous note", "→ ←"],
-    ].map(([title, hint]) => ({ id: `edit:${title}`, title: title!, hint: hint!, group: "While editing" })),
+    ] : []).map(([title, hint]) => ({ id: `edit:${title}`, title: title!, hint: hint!, group: "While editing" })),
   );
+}
+
+/** What only the admin does. */
+function initCorrecting(): void {
+  initAbcEditor();
+  initPrinted();
+  initEdit({
+    redraw: () => render({ reloadAudio: false, keepPosition: true }),
+    withAudio: async (play) => {
+      state.audioStale = false;
+      await render({ reloadAudio: true, keepPosition: true });
+      if (play && state.pending) state.pending.wasPlaying = true;
+      void loadInfo();
+    },
+    hear: (pitch, staff) => hear([{ pitch, staff }], 0.7),
+    seek: seekTo,
+    checks: () => showChecks(seekTo),
+    plainPitch: () => {
+      if (state.transpose) setTranspose(0);
+    },
+  });
 }
 
 // ---------- start ----------
 
+await loadSession(); // what follows depends on who it is
 initAudio();
 initMenus();
 initTheme();
@@ -168,24 +193,16 @@ initKeySize();
 initPlayer();
 initParts();
 initControls();
-initAbcEditor();
-initPrinted();
-initEdit({
-  redraw: () => render({ reloadAudio: false, keepPosition: true }),
-  withAudio: async (play) => {
-    state.audioStale = false;
-    await render({ reloadAudio: true, keepPosition: true });
-    if (play && state.pending) state.pending.wasPlaying = true;
-    void loadInfo();
-  },
-  hear: (pitch, staff) => hear([{ pitch, staff }], 0.7),
-  seek: seekTo,
-  checks: () => showChecks(seekTo),
-  plainPitch: () => {
-    if (state.transpose) setTranspose(0);
+if (isAdmin()) initCorrecting();
+initBars({
+  go: ({ id, time }) => {
+    if (editBar(id) || time === null || gameGoTo(time)) return;
+    if (state.audioReady) seekTo(time);
+    else state.pending = { resumeAt: time / 1000 + 0.001, wasPlaying: state.pending?.wasPlaying ?? false }; // once the piano is there
   },
 });
 initGame({ showRoll, dim: dimMutedStaves });
+drawn.on(barsRedrawn);
 drawn.on(editRedrawn);
 drawn.on(gameRedrawn);
 themeChanged.on(() => {
@@ -212,4 +229,4 @@ route.watch(() => {
 });
 first = false;
 await showRoute();
-initScans((meta) => loadScore(meta)); // after the open score is known, so a finished scan doesn't replace it
+if (isAdmin()) initScans((meta) => loadScore(meta)); // after the open score is known, so a finished scan doesn't replace it

@@ -25,11 +25,28 @@ services:
       soundfont:
         condition: service_completed_successfully
     ports:
-      - "${PORT:-8000}:8000"
+      # The admin: edits, uploads, downloads. On this computer only, unless ADMIN_BIND says otherwise.
+      - "${ADMIN_BIND:-127.0.0.1}:${PORT:-8000}:8000"
+      # Everyone else: looks, listens and plays what the admin has shared.
+      - "${GUEST_BIND:-0.0.0.0}:${GUEST_PORT:-8080}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g
+      - /home/piano:uid=1000,gid=1000,size=64m
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
     extra_hosts:
       - "rog-ai:${ROG_TAILSCALE_IP:-100.64.167.48}"
     environment:
       SYNTH_GAIN: ${SYNTH_GAIN:-1.2}
+      ADMIN_PORT: "8000"
+      GUEST_PORT: "8080"
+      ADMIN_HOSTS: ${ADMIN_HOSTS:-localhost,127.0.0.1,::1}
+      GUEST_JOBS: ${GUEST_JOBS:-2}
       WARM_NOTES: ${WARM_NOTES:-1}
       # Point at any other .sf2 dropped into ./soundfonts, e.g. /soundfonts/MyPiano.sf2
       SOUNDFONT: ${SOUNDFONT:-/soundfonts/SalamanderGrandPiano.sf2}
@@ -40,7 +57,7 @@ services:
       ROG_EXP_TIMEOUT_S: ${ROG_EXP_TIMEOUT_S:-15}
       ROG_HEALTH_TTL_S: ${ROG_HEALTH_TTL_S:-5}
     volumes:
-      - ./soundfonts:/soundfonts
+      - ./soundfonts:/soundfonts:ro
       - scores:/data
       - ./work:/work
     restart: unless-stopped

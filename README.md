@@ -5,10 +5,12 @@ Open MusicXML, MXL, ABC, MEI or Humdrum (or a PNG/JPG/PDF scan read with `homr` 
 ## What you can do
 
 - **Open** a file, a scan, or a sample: piano pieces plus four SATB choir + piano arrangements with lyrics and C clefs.
-- **Correct a misread note on the sheet:** the pencil (or `E`) turns on editing. Click a note, then drag it or use the arrow keys, `1`–`6` for its length, `.` for a dot, `#` `b` `n`, `R` for a rest, `T` for a tie, Enter to add a note, Delete to remove it, or a piano key for its pitch. **Place** (`A`) puts notes where you click: the height gives the pitch, the place in the bar the beat, in the upper or the lower voice (`V`), and on a note of that voice it makes a chord (`C`). Triplets (`X`) and duplets (Shift+`X`) are made of the notes that follow or in the time of one note, and stay together when one of them changes; a slur (`U`) goes from its first note to its last. A grace note (`Q`) goes before the chosen note, or where you click in Place; it is changed like a note, and `/` strikes it through. Beams join or split with `J`, stems turn with `S`, Shift+`T` ties a chord, and a misread clef or key is put right from a bar on without moving the notes. It shows whether the bar adds up, and every step can be undone. For a scan, the bar as it is printed stands beside the sheet (`P`).
-- **Play expressively or straight:** toggle **Expressive rendition** in the Audio panel to shape 16-layer Salamander velocities, melody voicing, `<wedge>` hairpins, `rit.`/`accel.`/`<fermata>` tempo curves, ornaments, and harmonic `CC64` sustain pedaling from score markings — with beat-locked `timemap` sync and detected annotation pills (`Allegro`, `dolce`, `cresc.`, `rit.`, `Ped.`).
+- **Correct a misread note on the sheet:** the pencil (or `E`) turns on editing. Click a note, then drag it or use the arrow keys, `1`–`6` for its length, `.` for a dot, `#` `b` `n`, `R` for a rest, `T` for a tie, Enter to add a note, Delete to remove it, or a piano key for its pitch. **Place** (`A`) puts notes where you click: the height gives the pitch, the place in the bar the beat, in the upper or the lower voice (`V`), and on a note of that voice it makes a chord (`C`). Triplets (`X`) and duplets (Shift+`X`) are made of the notes that follow or in the time of one note, and stay together when one of them changes; a slur (`U`) goes from its first note to its last. A grace note (`Q`) goes before the chosen note, or where you click in Place; it is changed like a note, and `/` strikes it through. **Signs** go on and off a note: fermata (`H`), breath (`,`), caesura, staccato (`'`), staccatissimo, tenuto (`_`), accent (`>`), marcato (`^`), trill, mordents, turn and rolled chords. Beams join or split with `J`, stems turn with `S`, Shift+`T` ties a chord, and a misread clef or key is put right from a bar on without moving the notes. It shows whether the bar adds up, and every step can be undone. For a scan, the bar as it is printed stands beside the sheet (`P`).
+- **Play expressively or straight:** toggle **Expressive rendition** in the Audio panel to shape 16-layer Salamander velocities, melody voicing, `<wedge>` hairpins, `rit.`/`accel.`/`<fermata>` tempo curves, breath marks and caesuras, ornaments, and harmonic `CC64` sustain pedaling from score markings — with beat-locked `timemap` sync and detected annotation pills (`Allegro`, `dolce`, `cresc.`, `rit.`, `Ped.`).
 - **Offload heavy AI to an NVIDIA GPU worker (`rog/`):** the Mac container defaults to lean `WITH_OMR=0` and streams scan OMR + `RapidOCR` + `Ollama` `Qwen2.5-VL` grounding and neural phrasing to `ROG_AI_URL` (`http://rog-ai:8090`), falling back instantaneously (`<20 ms`) to local `CPJKU/partitura` rules when the GPU host is offline.
 - **Mix parts:** set each staff's volume, mute or solo it, or pick Everything / Voices only / Piano only. The piano re-renders with the new mix, and silent staves dim on the score.
+- **Grace notes** are played quickly, just before the beat of their note, in both modes. One alone without a stroke is long, as it is written; in a scan, where strokes aren't read, only one made long in the editor (Shift+`Q`) is.
+- **Go to a bar:** type its number beside the zoom and press Enter (`M` jumps there), in every mode.
 - **Hear notes:** click one to hear it (or its chord). Shift-click hears every part at that beat. The keyboard strip plays too.
 - **Re-clef:** set any staff to treble, treble 8vb, soprano, mezzo, alto, tenor, baritone or bass clef. Four choir clef layouts are included.
 - **Transpose** by semitone, or pick the target key.
@@ -23,7 +25,18 @@ cp .env.example .env   # optional: points ROG_AI_URL=http://rog-ai:8090 at the R
 docker compose up -d --build
 ```
 
-Open http://localhost:8000. On first start, the `soundfont` service downloads the Salamander SF2 (310 MB download, 1.27 GB on disk) into `./soundfonts`. Later starts skip the download.
+Two pages, decided by the port a visitor comes in by (no signing in yet):
+
+| Page | Address | May |
+|---|---|---|
+| Admin | http://localhost:8000, on this computer only | everything: upload, edit, share, download, delete |
+| Guests | `http://<this computer>:8080` | look, listen, practise and play along, in samples and in what the admin shared |
+
+**Share a score:** Projects, the dots of a score, *Share with guests*. Nothing is shared until then. The server refuses guests whatever isn't on its list (`app/access.py`), so a new route is closed to them until it is added; what they hear is streamed to the browser, so it can't be kept from a determined one. `ADMIN_BIND`, `ADMIN_HOSTS`, `GUEST_BIND`, `GUEST_PORT` and `GUEST_JOBS` are explained in `.env.example`. The container runs read-only, without capabilities.
+
+For guests beyond your own network, put a reverse proxy with https in front of the guest port only: browsers give the microphone to https or localhost pages alone. The admin port must never be proxied to the internet.
+
+On first start, the `soundfont` service downloads the Salamander SF2 (310 MB download, 1.27 GB on disk) into `./soundfonts`. Later starts skip the download.
 
 ### Deploying the ROG Laptop NVIDIA GPU Worker (`rog/`)
 
@@ -41,10 +54,10 @@ Set `WITH_OMR=1` only if you want standalone CPU OMR baked directly into the Mac
 
 - **Rail:** New project, Projects, Search, the scores opened last, shortcuts (`?`), light or dark, and whether the ROG is there. It folds to icons; on a phone it slides in.
 - **Home:** drop or upload a file, photograph a page, write a tune in ABC, or try a sample.
-- **Projects** (`/` searches): every saved score with its first page, as a grid or a list; filter, sort, rename, delete.
-- **Score:** **View** and **Edit**; play, loop, tempo and key in the transport; Download and Settings. **Parts** (`\`) opens the inspector: parts and volumes, practice, audio and ABC. **Edit** (`E`) adds the palette, undo and redo, and the printed bar.
+- **Projects** (`/` searches): every saved score with its first page, as a grid or a list; filter, sort, rename, share, delete. Guests see it as Music.
+- **Score:** **Listen**, **Edit** (admin) and **Play along**; play, repeat, speed and key in the transport; Download (admin) and Settings. **Parts** (`\`) opens the inspector: parts and volumes, practice, audio and ABC. **Edit** (`E`) adds the palette, undo and redo, and the printed bar.
 - **Sheet layout** (at the zoom, or in Settings): A4 pages (Shift+`A`), one line without end (Shift+`W`) or one page without end (Shift+`H`); remembered on this device. **Score only** (`O`, Esc to come back) hides everything else.
-- **Play along** (`G`): choose one or more staves and play them on a piano or keyboard the microphone hears (the browser asks first; the sound stays in the page), or on the on-screen keys. The score waits for each note and moves on when it is right; the sheet, the keys and the falling notes follow. Points, streaks, stars and your best score; → skips, ← goes back, a click on a note goes on from there. The microphone works on localhost or over https.
+- **Play along** (`G`): choose one or more staves and play them on a piano or keyboard the microphone hears (the browser asks first; the sound stays in the page), or on the on-screen keys. The score waits for each note and moves on when it is right; the sheet, the keys and the falling notes follow. Back, Skip, Show keys, Start over, Change part and Stop are named buttons; points, streaks, stars and your best score. → skips, ← goes back, a click on a note or a bar number goes on from there. The microphone works on localhost or over https.
 - **Names:** click the name of a staff in Parts to rename it. It is on the sheet (short on the lines after the first), in Play along, and in the MIDI and MusicXML exports; an empty name gives the old one back, and the reading itself isn't changed.
 - **Colours:** the dot of a staff in Parts is its colour on the sheet, the keys and the falling notes; click it to choose another.
 - **Piano roll** (`K`): the falling notes and the keys, under the sheet.
@@ -133,7 +146,7 @@ Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `
 
 ## Tests
 
-The full 534-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
+The full 623-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
 
 ```bash
 docker compose --profile test run --rm --build test

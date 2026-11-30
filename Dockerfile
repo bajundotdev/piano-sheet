@@ -62,10 +62,10 @@ RUN python -m compileall -q app \
 USER piano
 
 ENV DATA_DIR=/data SOUNDFONT_DIR=/soundfonts SAMPLES_DIR=/srv/samples
-EXPOSE 8000
+EXPOSE 8000 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
-  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:'+__import__('os').environ.get('ADMIN_PORT','8000')+'/api/health', timeout=4).status == 200 else 1)"
+CMD ["python", "-m", "app.serve"]
 
 # Test image: the runtime plus pytest/httpx2, so the suite runs against the same FluidSynth and Verovio.
 #   docker compose --profile test run --rm test

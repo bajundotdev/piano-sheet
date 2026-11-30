@@ -44,6 +44,7 @@ def _set_slash(graces: list[ET.Element], on: bool) -> None:
             grace.attrib.pop("slash", None)
             if on:
                 grace.set("slash", "yes")
+                grace.attrib.pop("steal-time-following", None)
 
 
 def _new(step: str, octave: int, alter: int, kind: str, staff: str, voice: str, slash: bool) -> ET.Element:
@@ -92,6 +93,10 @@ def before(place: Place, value: Any) -> str:
     step = edit._STEPS[number]
     alter = edit.key_alters(edit.fifths_at(place.part, place.index)).get(step, 0)
     note = _new(step, octave, alter, "eighth", event.staff, event.voice, slash=not place.grace and value != "long")
+    if value == "long" and not place.grace:
+        grace = note.find("grace")
+        if grace is not None:
+            grace.set("steal-time-following", "50")  # played long: see gracetime
     add(event, note, _after(event, place.note) if place.grace else None)
     _finish(place)
     return note.get("id") or ""

@@ -44,6 +44,8 @@ TAIL_BEATS = 2.5
 ARPEGGIO_STEP_MS = 18.0
 FERMATA_HOLD = 1.65
 FERMATA_BREATH_MS = 90.0
+# How long a breath mark and a caesura are silent, and the most of the note before they take
+PAUSES = {"breath": (200.0, 0.35), "caesura": (400.0, 0.6)}
 PEDAL_DEPTH = 100
 REPEDAL_GAP_MS = 30.0
 
@@ -866,6 +868,12 @@ def _extract_from_musicxml(path: Path, ann: ScoreAnnotations) -> None:
                                     elif aname == "accent":
                                         arts.add("accent")
                                         ann.add_label(q_on, "accent")
+                                    elif aname == "breath-mark":
+                                        arts.add("breath")
+                                        ann.add_label(q_on, "breath")
+                                    elif aname == "caesura":
+                                        arts.add("caesura")
+                                        ann.add_label(q_on, "caesura")
                                 if arts:
                                     ann.note_artics_by_pos.append((st, q_on, arts))
                             elif itag == "ornaments" and not is_rest:
@@ -2364,6 +2372,12 @@ def build_performance_plan(
         min_gate_ms = 35.0 if gate <= 0.30 else (45.0 if gate <= 0.50 else 55.0)
         gated_dur_ms = max(min_gate_ms, raw_dur_ms * gate)
         target_off_ms = target_on_ms + gated_dur_ms
+
+        # A breath mark or a caesura takes the end of its note away
+        for mark, (pause_ms, share) in PAUSES.items():
+            if mark in meta.articulations:
+                pause = min(pause_ms, share * (base_off_ms - target_on_ms))
+                target_off_ms = min(target_off_ms, max(target_on_ms + min_gate_ms, base_off_ms - pause))
 
         n.on_tick = tempo_map.ms_to_tick(target_on_ms)
         n.off_tick = max(n.on_tick + 2, tempo_map.ms_to_tick(target_off_ms))

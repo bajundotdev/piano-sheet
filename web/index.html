@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-role="guest">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -63,6 +63,12 @@
       <symbol id="i-game" viewBox="0 0 24 24"><path d="M7.5 8h9a5 5 0 0 1 4.9 6l-.6 2.8a2.3 2.3 0 0 1-4.100.9L15 15.5H9l-1.700 2.200a2.3 2.3 0 0 1-4.100-.9L2.600 14a5 5 0 0 1 4.9-6zM8 10.5v3M6.5 12h3M15.5 11h.1M17.5 13h.1"/></symbol>
       <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
       <symbol id="i-only" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+      <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6.5 10 12l8 5.5zM6.5 6v12"/></symbol>
+      <symbol id="i-skip" viewBox="0 0 24 24"><path d="m6 6.5 8 5.5-8 5.5zM17.5 6v12"/></symbol>
+      <symbol id="i-again" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4.5h4.5"/></symbol>
+      <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 17.5c0-2.5-3-3.5-3-7.5a6 6 0 0 1 12 0c0 4-3 5-3 7.5zM9.5 20.5h5"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.5-3.5 3-5.5 6.5-5.5s6 2 6.5 5.5M16 5.5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 .8 3.2 2.5 3.5 5"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     </defs>
   </svg>
@@ -79,9 +85,9 @@
       </a>
       <button type="button" class="ghost-btn" id="rail-close" aria-label="Make the navigation smaller" title="Smaller navigation"><svg class="icon" aria-hidden="true"><use href="#i-rail"/></svg></button>
     </div>
-    <a href="#/" class="btn btn-primary rail-new" id="rail-new" title="New project"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="rail-text">New project</span></a>
+    <a href="#/" class="btn btn-primary rail-new" id="rail-new" title="New project" data-admin><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="rail-text">New project</span></a>
     <nav class="rail-nav" aria-label="Main">
-      <a href="#/projects" class="rail-item" data-nav="projects" title="Projects"><svg class="icon" aria-hidden="true"><use href="#i-music"/></svg><span class="rail-text">Projects</span></a>
+      <a href="#/projects" class="rail-item" data-nav="projects"><svg class="icon" aria-hidden="true"><use href="#i-music"/></svg><span class="rail-text" data-admin>Projects</span><span class="rail-text" data-guest>Music</span></a>
       <button type="button" class="rail-item" id="rail-search" title="Search (/)"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="rail-text">Search</span></button>
     </nav>
     <div class="rail-recents rail-text" id="recents-box" hidden>
@@ -92,7 +98,7 @@
     <div class="rail-foot">
       <button type="button" class="rail-item" id="rail-keys" title="Keyboard shortcuts (?)"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg><span class="rail-text">Shortcuts</span></button>
       <button type="button" class="rail-item" id="theme-btn" title="Light or dark"><svg class="icon" aria-hidden="true"><use href="#i-theme"/></svg><span class="rail-text">Light or dark</span></button>
-      <div class="rail-engine" id="rail-engine"><span class="dot" id="rail-dot" aria-hidden="true"></span><span class="rail-text truncate" id="rail-engine-text">Local engine</span></div>
+      <div class="rail-engine" id="rail-engine" data-admin><span class="dot" id="rail-dot" aria-hidden="true"></span><span class="rail-text truncate" id="rail-engine-text">Local engine</span></div>
     </div>
   </aside>
 
@@ -110,10 +116,10 @@
       <header id="top" class="topbar">
         <div class="top-left">
           <button type="button" class="ghost-btn rail-open" aria-label="Open the navigation" aria-controls="rail"><svg class="icon" aria-hidden="true"><use href="#i-rail"/></svg></button>
-          <div class="segmented" role="group" aria-label="View, edit or play along">
-            <button type="button" class="segment" id="view-btn" aria-pressed="true" title="View"><svg class="icon" aria-hidden="true"><use href="#i-stand"/></svg><span class="segment-text">View</span></button>
-            <button type="button" class="segment" id="edit-btn" aria-pressed="false" aria-controls="edit-bar" title="Correct notes (E)" disabled><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg><span class="segment-text">Edit</span></button>
-            <button type="button" class="segment" id="game-btn" aria-pressed="false" aria-controls="game" title="Play along (G)" disabled><svg class="icon" aria-hidden="true"><use href="#i-game"/></svg><span class="segment-text">Play along</span></button>
+          <div class="segmented" role="group" aria-label="Listen, edit or play along">
+            <button type="button" class="segment" id="view-btn" aria-pressed="true" title="Listen to the score"><svg class="icon" aria-hidden="true"><use href="#i-stand"/></svg><span class="segment-text">Listen</span></button>
+            <button type="button" class="segment" id="edit-btn" aria-pressed="false" aria-controls="edit-bar" title="Correct notes (E)" data-admin disabled><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg><span class="segment-text">Edit</span></button>
+            <button type="button" class="segment" id="game-btn" aria-pressed="false" aria-controls="game" title="Play it yourself (G)" disabled><svg class="icon" aria-hidden="true"><use href="#i-game"/></svg><span class="segment-text">Play along</span></button>
           </div>
           <div class="top-title">
             <h1 id="title">No score open</h1>
@@ -121,8 +127,8 @@
           </div>
         </div>
         <div class="top-right">
-          <div id="edit-history" class="flex items-center" hidden></div>
-          <button type="button" class="tool-btn" popovertarget="menu-export" id="export-btn" aria-expanded="false" title="Download" disabled><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span class="tool-text">Download</span></button>
+          <div id="edit-history" class="flex items-center" data-admin hidden></div>
+          <button type="button" class="tool-btn" popovertarget="menu-export" id="export-btn" aria-expanded="false" title="Download" data-admin disabled><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span class="tool-text">Download</span></button>
           <button type="button" class="tool-btn" popovertarget="menu-view" aria-expanded="false" title="Settings"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg><span class="tool-text">Settings</span></button>
           <button type="button" class="tool-btn" id="sidebar-btn" aria-controls="sidebar" aria-pressed="true" title="Parts, practice and audio (\)"><svg class="icon" aria-hidden="true"><use href="#i-inspector"/></svg><span class="tool-text">Parts</span></button>
         </div>
@@ -135,9 +141,10 @@
           <svg viewBox="0 0 24 24" class="icon solid" aria-hidden="true"><path class="i-play" d="M8 5.5v13l10.5-6.5z"/><path class="i-pause hidden" d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/></svg>
         </button>
         <span id="clock" class="clock">0:00 / 0:00</span>
-        <button type="button" class="ghost-btn" id="loop-btn" popovertarget="menu-loop" aria-expanded="false" aria-pressed="false" aria-label="Loop a passage" title="Loop a passage (L)" disabled><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg></button>
-        <button type="button" class="ghost-btn" id="mixer-btn" aria-label="Volume of each part" title="Volume of each part"><svg class="icon" aria-hidden="true"><use href="#i-mixer"/></svg></button>
-        <div class="pill" role="group" aria-label="Tempo">
+        <button type="button" class="ghost-btn" id="loop-btn" popovertarget="menu-loop" aria-expanded="false" aria-pressed="false" aria-label="Repeat a passage" title="Repeat a passage (L)" disabled><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg><span class="named-text">Repeat</span></button>
+        <button type="button" class="ghost-btn" id="mixer-btn" aria-label="Volume of each part" title="Volume of each part"><svg class="icon" aria-hidden="true"><use href="#i-mixer"/></svg><span class="named-text">Volumes</span></button>
+        <div class="pill" role="group" aria-label="Speed">
+          <span class="named-text pill-name" aria-hidden="true">Speed</span>
           <button type="button" class="pill-btn" id="tempo-down" aria-label="Slower"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
           <output id="tempo-val" title="Playback speed">♩ = 100%</output>
           <button type="button" class="pill-btn" id="tempo-up" aria-label="Faster"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
@@ -151,14 +158,14 @@
       </div>
 
       <!-- Scans being uploaded and read: stays put whichever screen is shown -->
-      <ul id="scans" class="scans" aria-label="Scans in progress" hidden></ul>
+      <ul id="scans" class="scans" data-admin aria-label="Scans in progress" hidden></ul>
       <p id="status" class="status" role="status" aria-live="polite" hidden></p>
 
       <!-- ===== Home ===== -->
       <main class="screen home" id="screen-home" aria-labelledby="home-title">
         <div class="home-inner">
           <h1 id="home-title" class="home-title">What shall we play?</h1>
-          <div class="drop-card">
+          <div class="drop-card" data-admin>
             <label class="drop" id="drop">
               <span class="drop-lead">Drop sheet music here</span>
               <span class="drop-kinds">PDF, photos, MusicXML, ABC or MEI</span>
@@ -168,13 +175,18 @@
             <p class="drop-note" id="drop-note">A scan is read on your own machines, with homr.</p>
           </div>
           <div class="ways">
-            <label class="way">
+            <a href="#/projects" class="way" data-guest>
+              <span class="way-icon"><svg class="icon" aria-hidden="true"><use href="#i-music"/></svg></span>
+              <span class="way-name">Choose a piece</span>
+              <span class="way-text">Listen to it, practise it or play along</span>
+            </a>
+            <label class="way" data-admin>
               <span class="way-icon"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></span>
               <span class="way-name">Take a photo</span>
               <span class="way-text">Photograph printed sheet music</span>
               <input type="file" id="photo" class="sr-only" accept="image/png,image/jpeg" capture="environment">
             </label>
-            <button type="button" class="way" id="new-abc">
+            <button type="button" class="way" id="new-abc" data-admin>
               <span class="way-icon"><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg></span>
               <span class="way-name">Write a tune</span>
               <span class="way-text">Start from an empty page, in ABC</span>
@@ -192,12 +204,12 @@
       <main class="screen projects" id="screen-projects" aria-labelledby="projects-title">
         <div class="projects-inner">
           <div class="projects-head">
-            <h1 id="projects-title" class="page-title">Projects</h1>
-            <a href="#/" class="btn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New project</a>
+            <h1 id="projects-title" class="page-title"><span data-admin>Projects</span><span data-guest>Music</span></h1>
+            <a href="#/" class="btn" data-admin><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New project</a>
           </div>
-          <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="find" placeholder="Search projects…" aria-label="Search projects" autocomplete="off"></label>
+          <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="find" placeholder="Search…" aria-label="Search" autocomplete="off"></label>
           <div class="projects-bar">
-            <label class="picker"><span class="sr-only">Kind</span><select id="kind"></select><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></label>
+            <label class="picker" data-admin><span class="sr-only">Kind</span><select id="kind"></select><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></label>
             <label class="picker"><span class="sr-only">Order</span><svg class="icon" aria-hidden="true"><use href="#i-sort"/></svg><select id="sort"></select><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></label>
             <p id="projects-count" class="projects-count" role="status"></p>
             <div class="segmented" role="group" aria-label="Show as">
@@ -214,7 +226,7 @@
       <div class="screen stage" id="screen-score">
         <div id="strip" class="strip"><section id="game" class="game" aria-label="Play along" hidden></section></div>
         <!-- Correcting notes on the sheet -->
-        <aside id="edit-bar" class="palette" role="toolbar" aria-label="Correct the selected note" hidden></aside>
+        <aside id="edit-bar" data-admin class="palette" role="toolbar" aria-label="Correct the selected note" hidden></aside>
         <main id="desk" class="desk" aria-label="Sheet">
           <div class="paper-space" id="paper-space">
             <div id="score" class="paper"></div>
@@ -228,6 +240,11 @@
             <button type="button" class="segment" data-sheet="wide" title="One line, without end" aria-label="One line, without end"><svg class="icon" aria-hidden="true"><use href="#i-wide"/></svg></button>
             <button type="button" class="segment" data-sheet="tall" title="One page, without end" aria-label="One page, without end"><svg class="icon" aria-hidden="true"><use href="#i-tall"/></svg></button>
           </div>
+          <form id="bar-form" class="bar-find" title="Go to a bar: type its number and press Enter (M)">
+            <label for="bar-find">Bar</label>
+            <input type="text" id="bar-find" inputmode="numeric" enterkeyhint="go" autocomplete="off" maxlength="5" aria-label="Go to bar" disabled>
+            <span id="bar-total"></span>
+          </form>
           <button type="button" class="ghost-btn" id="zoom-out" aria-label="Zoom out" title="Zoom out (−)"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
           <output id="zoom-val" class="zoom-val">100%</output>
           <button type="button" class="ghost-btn" id="zoom-in" aria-label="Zoom in" title="Zoom in (+)"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
@@ -236,7 +253,7 @@
         </div>
 
         <!-- The print of the bar being corrected; printed.ts moves it to where there is room -->
-        <section id="printed" class="printed" aria-label="The printed bar" hidden>
+        <section id="printed" data-admin class="printed" aria-label="The printed bar" hidden>
           <header class="printed-head">
             <p id="printed-label" class="printed-label"></p>
             <button type="button" class="edit-tool" id="printed-all" aria-pressed="false" title="Show the bar of every part">All parts</button>
@@ -263,12 +280,12 @@
           <div class="inspector-body">
             <!-- Parts -->
             <section role="tabpanel" id="panel-parts" aria-labelledby="tab-parts" data-panel="parts" class="space-y-4">
-              <div id="check-box" class="card space-y-2" hidden>
+              <div id="check-box" class="card space-y-2" data-admin hidden>
                 <p class="text-sm font-semibold" id="check-label"></p>
                 <p class="text-xs text-ink-soft">Their notes don't add up to the time signature, so something in them was probably misread. Compare them with the page.</p>
                 <ul id="check-bars" class="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto" aria-labelledby="check-label"></ul>
               </div>
-              <p id="parts-empty" class="text-sm text-ink-soft">Open a score to name, colour, mute, solo or re-clef its staves.</p>
+              <p id="parts-empty" class="text-sm text-ink-soft">Open a score to colour, mute, solo or re-clef its staves.</p>
               <div id="parts-tools" class="space-y-4" hidden>
                 <div class="flex flex-wrap gap-2" id="part-presets" role="group" aria-label="Play groups of parts">
                   <button type="button" class="chip" data-preset="all">Everything</button>
@@ -288,7 +305,7 @@
                     <option value="mezzo,alto,tenor,baritone">C clefs throughout</option>
                   </select>
                 </label>
-                <p class="text-xs leading-relaxed text-ink-soft">Click a staff's name to rename it, and its dot to choose its colour. The sliders set how loud each staff plays; muting leaves it out. The piano re-renders with either. Click a note to hear it; Shift-click to hear every part at that beat.</p>
+                <p class="text-xs leading-relaxed text-ink-soft"><span data-admin>Click a staff's name to rename it.</span> Click the dot of a staff to choose its colour. The sliders set how loud each staff plays; muting leaves it out. The piano re-renders with either. Click a note to hear it; Shift-click to hear every part at that beat.</p>
               </div>
             </section>
 
@@ -323,7 +340,7 @@
                   </span>
                   <input type="checkbox" role="switch" id="expressive" class="switch mt-0.5" aria-checked="true" aria-describedby="expressive-desc" checked>
                 </label>
-                <div class="flex items-center justify-between gap-2 border-t border-line pt-3">
+                <div class="flex items-center justify-between gap-2 border-t border-line pt-3" data-admin>
                   <div class="flex min-w-0 items-center gap-2">
                     <span id="ai-dot" class="dot" aria-hidden="true"></span>
                     <div class="min-w-0">
@@ -338,14 +355,14 @@
                   <ul id="annotations" class="flex flex-wrap gap-1.5" aria-labelledby="annotations-label"></ul>
                 </div>
               </div>
-              <div class="flex flex-wrap gap-2">
+              <div class="flex flex-wrap gap-2" data-admin>
                 <label class="btn cursor-pointer">
                   <input type="file" id="recording" class="sr-only" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a">
                   Use a recording…
                 </label>
                 <button type="button" id="source-piano" class="btn" hidden>Back to piano</button>
               </div>
-              <p class="text-xs leading-relaxed text-ink-soft">A recording plays in place of the piano and the score follows it from bar 1.</p>
+              <p class="text-xs leading-relaxed text-ink-soft" data-admin>A recording plays in place of the piano and the score follows it from bar 1.</p>
             </section>
 
             <!-- ABC editor -->
@@ -380,7 +397,7 @@
 
   <!-- ===== Menus (popover API: light dismiss, Esc to close) ===== -->
   <div id="menu-samples" popover class="menu max-w-80"><div id="sample-list"></div></div>
-  <div id="menu-export" popover class="menu"><div id="export-list"></div></div>
+  <div id="menu-export" popover class="menu" data-admin><div id="export-list"></div></div>
 
   <div id="menu-view" popover class="menu">
     <p class="menu-label">Sheet</p>
@@ -412,7 +429,7 @@
   </div>
 
   <div id="menu-loop" popover class="menu w-72">
-    <label class="menu-item justify-between">Loop the passage <input type="checkbox" class="switch" id="loop-on" role="switch"></label>
+    <label class="menu-item justify-between">Repeat the passage <input type="checkbox" class="switch" id="loop-on" role="switch"></label>
     <hr>
     <div class="menu-item justify-between"><label for="loop-from">From bar</label>
       <span class="flex items-center gap-2"><input type="number" id="loop-from" class="input w-16 text-center" inputmode="numeric" step="1"><button type="button" class="btn" id="loop-from-here" title="Start at the current bar ([)">Here</button></span>

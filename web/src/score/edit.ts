@@ -46,8 +46,27 @@ const CLEFS = { treble: "Treble", treble8vb: "Treble 8vb", bass: "Bass", alto: "
 const KEYS = ["C\u266D", "G\u266D", "D\u266D", "A\u266D", "E\u266D", "B\u266D", "F", "C", "G", "D", "A", "E", "B", "F\u266F", "C\u266F"];
 /** The note that a click puts on the staff. */
 const pen = { type: 2, dots: 0, voice: 1, tuplet: 0, grace: false };
+/** The signs a note can have: their name in MusicXML, what they are, and how they look on a button. */
+const MARKS: [string, string, string][] = [
+  ["fermata", "Fermata: hold it (H)", '<path d="M3 16a9 9 0 0 1 18 0" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="15" r="1.8" fill="currentColor"/>'],
+  ["breath-mark", "Breath after it (,)", '<path d="M13.5 6c3.5 1 3.5 7-2 11.5 1.5-2.5 2-4 1.5-5.5a3 3 0 1 1 .5-6z" fill="currentColor"/>'],
+  ["caesura", "Caesura: stop after it", '<path d="M7 20 12 4M13 20 18 4" stroke="currentColor" stroke-width="2"/>'],
+  ["staccato", "Staccato: short (')", '<circle cx="12" cy="12" r="2.6" fill="currentColor"/>'],
+  ["staccatissimo", "Staccatissimo: very short", '<path d="M9.5 6h5L12 18z" fill="currentColor"/>'],
+  ["tenuto", "Tenuto: held in full (_)", '<path d="M4 12h16" stroke="currentColor" stroke-width="2.6"/>'],
+  ["accent", "Accent (>)", '<path d="m4 7 16 5-16 5" fill="none" stroke="currentColor" stroke-width="2"/>'],
+  ["strong-accent", "Marcato (^)", '<path d="m7 19 5-14 5 14" fill="none" stroke="currentColor" stroke-width="2.2"/>'],
+  ["trill-mark", "Trill", '<text x="12" y="17" text-anchor="middle" font-size="15" font-style="italic" font-weight="700" font-family="serif" fill="currentColor">tr</text>'],
+  ["mordent", "Mordent", '<path d="m2 14 4-4 4 4 4-4 4 4 4-4M12 6v12" fill="none" stroke="currentColor" stroke-width="2"/>'],
+  ["inverted-mordent", "Short trill", '<path d="m2 14 4-4 4 4 4-4 4 4 4-4" fill="none" stroke="currentColor" stroke-width="2"/>'],
+  ["turn", "Turn", '<path d="M4 14a3.2 3.2 0 1 0 3-5.5c4 0 6 7 10 7a3.2 3.2 0 1 0 3-5.5" fill="none" stroke="currentColor" stroke-width="2"/>'],
+  ["arpeggiate", "Roll the chord", '<path d="M12 3c4 2-4 4 0 6s-4 4 0 6-4 4 0 6" fill="none" stroke="currentColor" stroke-width="2"/>'],
+];
+let layoutKept: { key: string; layout: Promise<Layout> } | null = null;
+let version = 0; // of the score, so that what is known of a bar is forgotten with every change
+
 /** What isn't done with a grace note. */
-const NOT_GRACE = ["whole", "half", "dot", "triplet", "duplet", "voice1", "voice2", "rest", "tie-all", "beam", "stem"];
+const NOT_GRACE = ["whole", "half", "dot", "triplet", "duplet", "voice1", "voice2", "rest", "tie-all", "beam", "stem", ...MARKS.map(([m]) => m)];
 let placing = false;
 let choosing = false; // this press chose a note, so its click doesn't place one
 let ghost: HTMLElement | null = null;
@@ -119,6 +138,7 @@ async function finish(): Promise<void> {
 }
 
 function take(s: EditState): void {
+  version++;
   counts = { undo: s.undo, redo: s.redo };
   state.info = { ...(state.info ?? {}), checkBars: s.checkBars };
   hooks.checks();
@@ -258,11 +278,12 @@ function showSelection(): void {
     } else if (placing && (name === "dot" || (TYPES as readonly string[]).includes(name))) {
       b.disabled = false;
       b.setAttribute("aria-pressed", String(name === "dot" ? pen.dots > 0 : TYPES[pen.type] === name));
-    } else if (name !== "done") b.disabled = !node || (isRest && ["step-up", "step-down", "sharp", "flat", "natural", "tie", "tie-all", "chord", "beam", "stem", "slur", "grace"].includes(name)) || (isGrace && NOT_GRACE.includes(name));
+    } else if (name !== "done") b.disabled = !node || (isRest && ["step-up", "step-down", "sharp", "flat", "natural", "tie", "tie-all", "chord", "beam", "stem", "slur", "grace", ...MARKS.map(([m]) => m).filter((m) => m !== "fermata")].includes(name)) || (isGrace && NOT_GRACE.includes(name));
   }
   tools.slur?.setAttribute("aria-pressed", String(Boolean(slurFrom)));
   if (!placing) for (const n of [...TYPES, "dot", "triplet", "duplet", "grace"]) tools[n]?.removeAttribute("aria-pressed");
   for (const c of choices) c.disabled = !node;
+  void showSigns(isGrace ? null : selected, barIndex());
   const i = barIndex();
   const wrong = state.info?.checkBars?.find((b) => b.index === i);
   const bar = measure?.dataset.id ? state.measureNo.get(measure.dataset.id) : undefined;
@@ -283,6 +304,22 @@ function showSelection(): void {
     const down = box.top < d.top + 8 || box.bottom > d.bottom - 8;
     const along = box.left < d.left + 8 || box.right > d.right - 8;
     if (down || along) node!.scrollIntoView({ block: down ? "center" : "nearest", inline: along ? "center" : "nearest" });
+  }
+}
+
+/** Press the buttons of the signs the chosen note has. */
+async function showSigns(note: string | null, bar: number): Promise<void> {
+  const press = (signs: string[]) => {
+    for (const [name] of MARKS) tools[name]?.setAttribute("aria-pressed", String(signs.includes(name)));
+  };
+  if (!note || bar < 0 || !state.id) return press([]);
+  const key = `${state.id}:${bar}:${version}`;
+  if (layoutKept?.key !== key) layoutKept = { key, layout: api<Layout>(`/api/scores/${state.id}/edit/bar/${bar}`) };
+  try {
+    const layout = await layoutKept.layout;
+    if (on && selected === note) press(layout.marks[note] ?? []);
+  } catch {
+    layoutKept = null; // only the buttons don't show it
   }
 }
 
@@ -335,6 +372,18 @@ interface Layout {
   notes: Record<string, number>;
   /** Slurs that start in the bar: first note to last note. */
   slurs: Record<string, string>;
+  /** The signs on its notes. */
+  marks: Record<string, string[]>;
+}
+
+/** Choose the first note of a bar. Returns whether notes are being corrected. */
+export function editBar(id: string): boolean {
+  if (!on) return false;
+  const now = nodeOf(selected);
+  const staves = nodeOf(id)?.querySelectorAll(":scope > g.staff");
+  const first = staves?.[now ? staffNumber(now) : 0]?.querySelector<SVGGElement>("g.note, g.rest, g.mRest");
+  select(first?.dataset.id ?? null);
+  return true;
 }
 
 function setPlacing(to: boolean): void {
@@ -626,6 +675,12 @@ function onKey(e: KeyboardEvent): void {
     s: flipStem,
     x: () => setTuplet(e.shiftKey ? 2 : 3),
     u: slur,
+    h: () => change("mark", "fermata", false),
+    ",": () => change("mark", "breath-mark", false),
+    "'": () => change("mark", "staccato", false),
+    _: () => change("mark", "tenuto", false),
+    ">": () => change("mark", "accent", false),
+    "^": () => change("mark", "strong-accent", false),
     q: () => grace(e.shiftKey),
     "/": () => change("slash", null, false),
     Enter: () => change("insert"),
@@ -725,6 +780,8 @@ function buildBar(): void {
       tool("tie-all", "Tie every note of the chord (Shift T)", "Tie all", () => change("tie-all", null, false)),
       tool("beam", "Join the beam with the next note, or split it (J)", "Beam", () => change("beam", null, false)),
       sized("full", tool("stem", "Stem to the other side (S)", "Turn stem", flipStem))),
+    group("Signs", ...MARKS.map(([name, label, drawing]) =>
+      sized("third", tool(name, label, `<svg viewBox="0 0 24 24" aria-hidden="true">${drawing}</svg>`, () => change("mark", name, false))))),
     group("From this bar",
       choice("clef", "Clef from this bar on; the notes keep their place on the staff", "Clef", Object.entries(CLEFS)),
       choice("key", "Key of this part from this bar on", "Key", KEYS.map((k, i) => [String(i - 7), `${k} major`]))),

@@ -1,5 +1,6 @@
 // The first page: ways to open something.
 
+import { isAdmin } from "../core/access";
 import { el, h } from "../core/dom";
 import { route } from "../core/router";
 import { newTune, openFile, openSample, samples } from "../services/open";
@@ -66,11 +67,13 @@ export function initHome(tuneWritten: () => void): void {
   route.watch((r) => {
     if (r.screen === "home") el.homeTitle.textContent = `${greeting(new Date().getHours())}. What shall we play?`;
   });
-  takeFiles(el.file);
-  takeFiles(el.photo);
-  initDrop();
-  el.newAbc.addEventListener("click", async () => {
-    if (await newTune()) tuneWritten();
-  });
+  if (isAdmin()) {
+    takeFiles(el.file);
+    takeFiles(el.photo);
+    initDrop();
+    el.newAbc.addEventListener("click", async () => {
+      if (await newTune()) tuneWritten();
+    });
+  }
   void listSamples().catch(() => undefined);
 }

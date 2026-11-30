@@ -11,3 +11,6 @@
   .skip:focus { top: .5rem; }
   @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition-duration: .01ms !important; animation-duration: .01ms !important; } }
 }
+
+/* What only the admin, or only a guest, is shown */
+html:not([data-role="admin"]) [data-admin], html[data-role="admin"] [data-guest] { display: none !important; }

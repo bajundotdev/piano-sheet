@@ -43,6 +43,7 @@ let frame = 0;
 let marked: number[] = [];
 let shown: Element[] = [];
 let problem = "";
+let byMic = false;
 let before: Best | null = null;
 
 export const isPlaying = (): boolean => phase === "play";
@@ -121,10 +122,16 @@ async function begin(withMic: boolean): Promise<void> {
       return;
     }
   }
+  byMic = withMic;
   store.set(`game-staves:${state.id}`, [...staves].join());
+  start(list);
+}
+
+function start(list: ReturnType<typeof steps>): void {
   before = best();
   game = new Game(list);
   phase = "play";
+  for (const node of el.score.querySelectorAll(".game-done")) node.classList.remove("game-done");
   state.game = new Set(staves);
   state.at = 0;
   hooks.dim();
@@ -132,7 +139,20 @@ async function begin(withMic: boolean): Promise<void> {
   moveTo(list[0]!.time, true);
 }
 
+/** From the first note, the same way. */
+function startOver(): void {
+  if (phase === "play" && game) start(steps());
+  else void begin(byMic);
+}
+
 // ---------- playing ----------
+
+/** Go on from a time. Returns whether a game is being played. */
+export function gameGoTo(time: number): boolean {
+  if (phase !== "play" || !game) return false;
+  goTo(game.indexAt(time));
+  return true;
+}
 
 /** An on-screen key. Returns whether the game took it. */
 export function gameKey(pitch: number): boolean {
@@ -310,7 +330,7 @@ function staffChoice(): HTMLElement {
       const name = labelFor(s.n).replace(/\s*\(.*\)$/, "");
       const same = state.staves.filter((x) => labelFor(x.n) === labelFor(s.n));
       const text = same.length > 1 ? `${name} ${same.findIndex((x) => x.n === s.n) + 1}` : name;
-      const b = h("button", { type: "button", class: "chip" }, text);
+      const b = h("button", { type: "button", class: "chip" }, ...(staves.has(s.n) ? [icon("check")] : []), text);
       b.setAttribute("aria-pressed", String(staves.has(s.n)));
       b.addEventListener("click", () => {
         if (staves.has(s.n)) staves.delete(s.n);
@@ -324,27 +344,47 @@ function staffChoice(): HTMLElement {
   return list;
 }
 
-function hintSwitch(): HTMLElement {
-  const input = h("input", { type: "checkbox", class: "switch", checked: hints });
-  input.addEventListener("change", () => {
-    hints = input.checked;
-    store.set("game-hints", hints ? "1" : "0");
-    if (phase === "play" && game?.step) moveTo(game.step.time, true);
-  });
-  return h("label", { class: "game-hint" }, input, "Show the keys");
+function setHints(to: boolean): void {
+  hints = to;
+  store.set("game-hints", hints ? "1" : "0");
+  if (phase === "play" && game?.step) moveTo(game.step.time, true);
+}
+
+/** Shows the keys to play, or leaves finding them to the player. */
+function hintButton(): HTMLButtonElement {
+  const b = button("Show keys", () => {
+    setHints(!hints);
+    b.setAttribute("aria-pressed", String(hints));
+  }, "btn", "bulb");
+  b.setAttribute("aria-pressed", String(hints));
+  b.title = "Light up the keys to play next";
+  return b;
+}
+
+const leaveButton = (text: string, cls = "btn"): HTMLButtonElement => button(text, () => mode.set("view"), cls, "close");
+
+/** A way to play: what it is, and what it does. */
+function way(name: string, title: string, text: string, act: () => void): HTMLButtonElement {
+  const b = h("button", { type: "button", class: "game-way" }, icon(name), h("b", {}, title), h("small", {}, text));
+  b.addEventListener("click", act);
+  return b;
 }
 
 function drawSetup(): Node[] {
   const b = best();
   return [
-    h("div", { class: "game-row" }, h("strong", {}, "Which staves do you play?"), staffChoice()),
-    h("p", { class: "game-text" }, problem || "The score waits for each note until you play it. With the microphone it listens to your piano or keyboard; the sound stays in this page."),
-    h("div", { class: "game-row" },
-      button("Listen to my piano", () => void begin(true), "btn btn-primary", "mic"),
-      button("Use the on-screen keys", () => void begin(false), "btn", "keys"),
-      hintSwitch(),
+    h("div", { class: "game-head" },
+      h("strong", {}, "Play along"),
       ...(b ? [h("span", { class: "game-best" }, `Best ${b.points.toLocaleString()}`, starRow(b.stars))] : []),
-    ),
+      h("span", { class: "game-space" }), leaveButton("Close")),
+    ...(state.staves.length > 1 ? [h("p", { class: "game-label" }, "Your part"), staffChoice()] : []),
+    h("p", { class: "game-label" }, "Start with"),
+    h("div", { class: "game-ways" },
+      way("mic", "My piano", "The microphone listens, and the score waits for you", () => void begin(true)),
+      way("keys", "The keys on screen", "Click or tap them under the sheet", () => void begin(false))),
+    problem
+      ? h("p", { class: "game-text game-problem" }, problem)
+      : h("p", { class: "game-text" }, "What the microphone hears stays in this page."),
   ];
 }
 
@@ -361,13 +401,17 @@ function drawPlay(): Node[] {
       h("span", { class: "game-notes" }),
       stat("points", "points"), stat("times", "streak"), stat("right", "right"),
       ...(mic ? [meter] : []),
-      h("span", { class: "game-space" }),
-      hintSwitch(),
-      button("Skip", skip, "btn"),
-      button("Again", setup, "btn", "refresh"),
-      button("Done", () => mode.set("view"), "btn btn-primary"),
     ),
     bar,
+    h("div", { class: "game-row game-controls" },
+      button("Back", () => game && goTo(game.at - 1), "btn", "prev"),
+      button("Skip", skip, "btn", "skip"),
+      hintButton(),
+      button("Start over", startOver, "btn", "again"),
+      h("span", { class: "game-space" }),
+      button("Change part", setup, "btn", "gear"),
+      leaveButton("Stop", "btn btn-primary"),
+    ),
   ];
 }
 
@@ -382,8 +426,9 @@ function drawDone(): Node[] {
     ),
     h("p", { class: "game-text" }, `${Math.round(accuracy(s) * 100)}% right, ${s.wrong} wrong, ${s.skipped} skipped. Longest streak ${s.best}, ${s.quick} quick.`),
     h("div", { class: "game-row" },
-      button("Play again", setup, "btn btn-primary", "refresh"),
-      button("Done", () => mode.set("view"), "btn"),
+      button("Play again", startOver, "btn btn-primary", "again"),
+      button("Change part", setup, "btn", "gear"),
+      leaveButton("Close"),
     ),
   ];
 }
@@ -399,7 +444,7 @@ function drawScore(): void {
   set("points", s.points.toLocaleString());
   set("times", times(s.streak) > 1 ? `${s.streak} ×${times(s.streak)}` : String(s.streak));
   set("right", `${Math.round(accuracy(s) * 100)}%`);
-  set("notes", game.waiting.length ? `Play ${game.waiting.map((p) => noteName(p)).join(" ")}` : "");
+  set("notes", game.waiting.length ? `Now play ${game.waiting.map((p) => noteName(p)).join(" ")}` : "");
   const bar = el.game.querySelector<HTMLElement>(".game-bar");
   const part = Math.round((game.at / game.steps.length) * 100);
   bar?.setAttribute("aria-valuenow", String(part));

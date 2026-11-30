@@ -78,6 +78,9 @@ export const el = {
   score: byId<HTMLDivElement>("score"),
   zoomIn: byId<HTMLButtonElement>("zoom-in"),
   zoomOut: byId<HTMLButtonElement>("zoom-out"),
+  barForm: byId<HTMLFormElement>("bar-form"),
+  barFind: byId<HTMLInputElement>("bar-find"),
+  barTotal: byId<HTMLSpanElement>("bar-total"),
   follow: byId<HTMLInputElement>("follow"),
   band: byId<HTMLInputElement>("band"),
 

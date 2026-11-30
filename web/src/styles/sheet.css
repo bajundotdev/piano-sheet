@@ -81,6 +81,10 @@
 .stage > .printed { grid-area: 2 / 3 / 4 / 4; }
 .strip .printed { width: auto; }
 
+/* ---------- go to a bar ---------- */
+.bar-find { display: inline-flex; align-items: center; gap: .35rem; flex: none; padding-inline: .45rem; font-size: .875rem; color: var(--color-ink-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bar-find input { min-width: 2.4ch; height: calc(var(--touch) - .4rem); box-sizing: content-box; border-radius: .5rem; border: 1px solid var(--color-line); background: var(--color-canvas); color: var(--color-ink); text-align: center; font: inherit; font-weight: 600; &:focus { border-color: var(--color-accent); } }
+
 /* ---------- layouts in the bar, and the score on its own ---------- */
 .viewbar .segmented { padding: .125rem; background: none; }
 .sheet-layouts .segment { padding-inline: 0; width: calc(var(--touch) - .1rem); justify-content: center; border-radius: .6rem; }
@@ -106,6 +110,17 @@ body[data-only] .viewbar { opacity: .55; transition: opacity .15s; &:hover, &:fo
 .game-stat { display: grid; line-height: 1.15; & b { font-size: 1.05rem; font-variant-numeric: tabular-nums; } & small { font-size: .6875rem; color: var(--color-ink-soft); } }
 .game-points { min-width: 3.5rem; }
 .game-space { flex: 1; }
+.game-head { display: flex; align-items: center; gap: .75rem; & strong { font-size: 1rem; } }
+.game-label { font-size: .8125rem; font-weight: 600; color: var(--color-ink-soft); }
+.game-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .6rem; max-width: 44rem; }
+.game-way { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: .8rem; padding: .7rem .9rem; border-radius: .9rem; border: 1px solid var(--color-line); background: var(--color-canvas); text-align: left; min-height: 3.5rem;
+  &:hover { border-color: var(--color-accent); }
+  & > .icon { grid-row: span 2; width: 1.6rem; height: 1.6rem; color: var(--color-accent-strong); }
+  & b { font-weight: 600; align-self: end; } & small { font-size: .8125rem; color: var(--color-ink-soft); align-self: start; }
+}
+.game-staves .chip .icon { width: .9rem; height: .9rem; margin-right: .3rem; }
+.game-controls { gap: .4rem; & .btn[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent-soft); color: var(--color-accent-strong); } }
+.game-problem { color: var(--color-danger); font-weight: 600; }
 .game-level { display: inline-flex; align-items: center; gap: .35rem; color: var(--color-ink-soft); & > span { width: 4rem; height: 6px; border-radius: 6px; overflow: hidden; background: var(--color-raised); } & i { display: block; width: 0; height: 100%; background: var(--color-ok); transition: width .06s linear; } }
 .game-bar { height: 6px; border-radius: 6px; overflow: hidden; background: var(--color-raised); & i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--color-accent); transition: width .2s; } }
 .game.shake { animation: shake .3s; }
@@ -116,7 +131,7 @@ body[data-only] .viewbar { opacity: .55; transition: opacity .15s; &:hover, &:fo
 @keyframes wait { 50% { opacity: .45; } }
 @container workspace (max-width: 44rem) {
   .game { padding-block: .45rem; gap: .35rem; }
-  .game-space { display: none; }
+  .game-controls .game-space { display: none; }
   .game-row { gap: .35rem .7rem; }
   .game-notes { min-width: 100%; font-size: 1rem; }
 }

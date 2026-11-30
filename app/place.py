@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from fractions import Fraction
 from typing import Any
 
-from . import edit, graces, slurs, tuplets
+from . import edit, graces, marks, slurs, tuplets
 from .edit import Bar, EditError, Event, Place
 
 # Sign, line and octave change of the clefs that can be chosen
@@ -337,6 +337,8 @@ def _apply(root: ET.Element, note_id: str, op: str, value: Any) -> str:
     if action is not None:
         return action(root, edit.find(root, note_id), value)
     now = edit.find(root, note_id, edit.read_bar_safely)
+    if op == "delete":
+        marks.hand_over(now)
     if op in ("delete", "rest"):
         slurs.make_way(now, whole=op == "rest")
     if tuplets.handles(now, op):
@@ -675,6 +677,7 @@ _OPS = {
     "voice": _op_voice,
     "beam": _op_beam,
     "slur": _op_slur,
+    "mark": marks.toggle,
     "tuplet": tuplets.toggle,
     "stem": _op_stem,
     "tie-all": _op_tie_all,
@@ -684,8 +687,9 @@ _OPS = {
 
 
 def layout(root: ET.Element, index: int) -> dict[str, Any]:
-    """The times of the notes and rests of a bar, in quarters, for putting another one between them; and its slurs."""
+    """The times of the notes and rests of a bar, in quarters, for putting another one between them; its slurs and signs."""
     slurred: dict[str, str] = {}
+    signs: dict[str, list[str]] = {}
     notes: dict[str, float] = {}
     length = Fraction(0)
     for part in root.findall("part"):
@@ -698,4 +702,6 @@ def layout(root: ET.Element, index: int) -> dict[str, Any]:
         for event in edit.read_bar_safely(measures[index]).events:
             for note in event.notes:
                 notes[note.get("id") or ""] = event.onset / divisions
-    return {"length": float(length), "notes": notes, "slurs": slurred}
+                if found := [m for n in event.notes for m in marks.of(n)]:
+                    signs[note.get("id") or ""] = sorted(set(found))
+    return {"length": float(length), "notes": notes, "slurs": slurred, "marks": signs}

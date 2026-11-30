@@ -1,5 +1,6 @@
 // Every saved score, with its first page.
 
+import { isAdmin } from "../core/access";
 import { confirm, askText } from "../core/dialogs";
 import { el, h, setStatus } from "../core/dom";
 import { icon } from "../core/icons";
@@ -8,7 +9,7 @@ import { openMenu } from "../core/menus";
 import { go, route } from "../core/router";
 import { store } from "../core/store";
 import { state } from "../core/state";
-import { library, opened, refreshLibrary, removeScore, renameScore, thumbUrl } from "../services/library";
+import { library, opened, refreshLibrary, removeScore, renameScore, shareScore, thumbUrl } from "../services/library";
 import { openSaved } from "../services/open";
 import type { SavedScore } from "../services/types";
 
@@ -20,8 +21,9 @@ let find = "";
 function describe(r: SavedScore): string {
   if (r.status === "reading") return "Being read now";
   if (r.status === "unread") return r.error ? "Couldn't be read. Open it to try again." : "Not read yet. Open it to read it.";
+  if (!isAdmin()) return when.format(new Date(r.created));
   const kind = r.scan ? `Scan (${r.scan.split(".").pop()?.toUpperCase() ?? ""})` : FORMATS[r.format] ?? r.format;
-  return `${kind}, ${when.format(new Date(r.created))}`;
+  return `${kind}, ${when.format(new Date(r.created))}${r.shared ? ", shared with guests" : ""}`;
 }
 
 async function attempt(task: Promise<void>, failed: string): Promise<boolean> {
@@ -45,6 +47,11 @@ async function remove(r: SavedScore): Promise<void> {
   if (state.id === r.id) location.reload(); // it was open; start clean
 }
 
+async function share(r: SavedScore): Promise<void> {
+  if (!(await attempt(shareScore(r.id, !r.shared), "That couldn't be changed"))) return;
+  setStatus(r.shared ? `Guests no longer see ${r.name}.` : `Guests can now play ${r.name}.`, "ok");
+}
+
 function menuFor(r: SavedScore): HTMLElement {
   document.getElementById("menu-project")?.remove();
   const item = (name: string, label: string, act: () => void) => {
@@ -53,6 +60,7 @@ function menuFor(r: SavedScore): HTMLElement {
     return b;
   };
   const menu = h("div", { class: "menu", id: "menu-project", popover: "auto" }, item("pencil", "Rename…", () => void rename(r)));
+  if (r.status === "ready") menu.append(item("people", r.shared ? "Stop sharing with guests" : "Share with guests", () => void share(r)));
   if (r.status !== "reading") menu.append(item("bin", "Delete…", () => void remove(r)));
   menu.addEventListener("toggle", (e) => (e as ToggleEvent).newState === "closed" && setTimeout(() => menu.remove()));
   document.body.append(menu);
@@ -71,6 +79,7 @@ function card(r: SavedScore): HTMLElement {
   const open = h("button", { type: "button", class: "project-open", title: r.error ?? r.name, disabled: r.status === "reading" },
     pic, h("span", { class: "project-text grid gap-0.5 min-w-0" }, h("span", { class: "project-name" }, r.name), about));
   open.addEventListener("click", () => void openSaved(r));
+  if (!isAdmin()) return h("li", { class: "project" }, open);
   const more = h("button", { type: "button", class: "ghost-btn project-more", title: "More" }, icon("dots"));
   more.setAttribute("aria-label", `More for ${r.name}`);
   more.setAttribute("aria-haspopup", "menu");
@@ -86,8 +95,8 @@ function draw(): void {
   el.cards.replaceChildren(...found.map(card));
   el.asGrid.setAttribute("aria-pressed", String(layout === "grid"));
   el.asList.setAttribute("aria-pressed", String(layout === "list"));
-  el.projectsCount.textContent = found.length === rows.length ? `${rows.length} ${rows.length === 1 ? "project" : "projects"}` : `${found.length} of ${rows.length}`;
-  const nothing = problem || (loading ? "Looking for your scores…" : rows.length ? "No project matches." : "What you open is kept here, so you can open it again.");
+  el.projectsCount.textContent = found.length === rows.length ? `${rows.length} ${isAdmin() ? "project" : "piece"}${rows.length === 1 ? "" : "s"}` : `${found.length} of ${rows.length}`;
+  const nothing = problem || (loading ? "Looking for your scores…" : rows.length ? "Nothing matches." : isAdmin() ? "What you open is kept here, so you can open it again." : "No music has been shared yet. Try one of the samples on the first page.");
   el.projectsEmpty.textContent = nothing;
   el.projectsEmpty.hidden = found.length > 0 && !problem;
 }

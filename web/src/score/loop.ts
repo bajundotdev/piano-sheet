@@ -207,8 +207,8 @@ function draw(): void {
   if (document.activeElement !== el.loopFrom) el.loopFrom.value = String((a ?? here)?.n ?? "");
   if (document.activeElement !== el.loopTo) el.loopTo.value = String((b ?? here)?.n ?? "");
   const label = a && b ? (a === b ? `bar ${a.n}` : `bars ${a.n} to ${b.n}`) : "";
-  el.loopBtn.setAttribute("aria-label", on ? `Looping ${label}` : "Loop a passage");
-  el.loopBtn.title = on ? `Looping ${label} (L)` : "Loop a passage (L)";
+  el.loopBtn.setAttribute("aria-label", on ? `Repeating ${label}` : "Repeat a passage");
+  el.loopBtn.title = on ? `Repeating ${label} (L)` : "Repeat a passage (L)";
 
   const p = passage();
   const total = (el.audio.duration || 0) * 1000;
@@ -279,7 +279,7 @@ export function initLoop(seekTo: (ms: number) => void): void {
   });
   const when = () => played.length > 0 && route.get().screen === "score";
   register(
-    { id: "loop", title: "Loop on or off", group: "Playback", keys: ["l"], when, run: () => turn(!on) },
+    { id: "loop", title: "Repeat the passage, or not", group: "Playback", keys: ["l"], when, run: () => turn(!on) },
     { id: "loop-start", title: "Loop from this bar", group: "Playback", keys: ["["], when, run: () => setStart(current()) },
     { id: "loop-end", title: "Loop to this bar", group: "Playback", keys: ["]"], when, run: () => setEnd(current()) },
   );

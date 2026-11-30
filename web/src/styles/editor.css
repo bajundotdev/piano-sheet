@@ -28,7 +28,7 @@
   .edit-choice { max-width: 6.5rem; }
 }
 /* A phone zooms in the settings */
-@container workspace (max-width: 44rem) { .viewbar:has(.edit-note:not([hidden])) > :not(.edit-note) { display: none; } }
+@container workspace (max-width: 44rem) { .viewbar:has(.edit-note:not([hidden])) > :not(.edit-note, .bar-find) { display: none; } }
 
 #score.placing .page { cursor: crosshair; }
 #score.editing g.note, #score.editing g.rest, #score.editing g.mRest { cursor: pointer; touch-action: none; }

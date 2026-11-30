@@ -10,7 +10,7 @@ import mido
 import verovio
 
 from . import expressive as expressive_mod
-from . import staffnames
+from . import gracetime, staffnames
 from .config import NOTATION_EXT
 
 
@@ -252,6 +252,7 @@ def engrave(
         raise EngraveError(f"No notes found. Check that the file is valid {fmt}.")
     pitches = _extract_pitches(tk, timemap)
     mei = tk.getMEI()
+    timemap, _ = gracetime.settle(mei, timemap, path)
     staves, note_staff = _staff_info(mei)
     if names:
         original = {s["n"]: s["label"] for s in _staff_info(_own_mei(path))[0]}
@@ -326,6 +327,7 @@ def midi_bytes(
             raise EngraveError(f"No notes found. Check that the file is valid {fmt}.")
         pitches = _extract_pitches(tk, timemap)
         mei = tk.getMEI()
+        timemap, _ = gracetime.settle(mei, timemap, path)
         staves, note_staff = _staff_info(mei)
         plan = expressive_mod.build_performance_plan(
             path, mei, timemap, pitches, note_staff, staves, transpose=transpose
@@ -334,6 +336,7 @@ def midi_bytes(
             staff["label"] = (names or {}).get(staff["n"], staff["label"])
         return expressive_mod.render_expressive_midi(plan, staves, mute=mute, levels=levels)
     mid = mido.MidiFile(file=io.BytesIO(base64.b64decode(b64)))
+    _settle_graces(tk, mid, path)
     for n, track in enumerate(mid.tracks):
         if n and (mute or levels):
             # Verovio gives the staves of one part the same channel. A mixed staff needs its own: volume is set per
@@ -365,6 +368,14 @@ def midi_bytes(
     out = io.BytesIO()
     mid.save(file=out)
     return out.getvalue()
+
+
+def _settle_graces(tk: verovio.toolkit, mid: mido.MidiFile, path: Path) -> None:
+    mei = tk.getMEI()
+    timemap = tk.renderToTimemap({"includeMeasures": True})
+    _, moves = gracetime.settle(mei, timemap, path)
+    if moves:
+        gracetime.shift_midi(mid, moves, _extract_pitches(tk, timemap), _staff_info(mei)[1])
 
 
 def single_note_midi(pitch: int, seconds: float = 1.6, velocity: int = 84) -> bytes:

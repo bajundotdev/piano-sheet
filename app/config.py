@@ -14,6 +14,14 @@ SOUNDFONT_URL = os.environ.get(
 )
 SYNTH_GAIN = float(os.environ.get("SYNTH_GAIN", "1.2"))
 SAMPLE_RATE = int(os.environ.get("SAMPLE_RATE", "44100"))
+# Who comes in by the admin port may change everything; on any other port the app is for looking, listening and playing
+ADMIN_PORT = int(os.environ.get("ADMIN_PORT", "8000"))
+GUEST_PORT = int(os.environ.get("GUEST_PORT", "8080"))  # 0: no guests
+# The names the admin port answers to, against other sites in the same browser
+ADMIN_HOSTS = frozenset(
+    h.strip().lower() for h in os.environ.get("ADMIN_HOSTS", "localhost,127.0.0.1,::1").split(",") if h.strip()
+)
+GUEST_JOBS = max(1, int(os.environ.get("GUEST_JOBS", "2")))
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "40"))
 OMR_TIMEOUT_S = int(os.environ.get("OMR_TIMEOUT_S", "900"))
 # Render the sound of every piano key after starting, so that none is late on its first press

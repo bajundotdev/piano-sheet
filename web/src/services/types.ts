@@ -45,6 +45,8 @@ export interface SavedScore {
   origin: ScoreMeta["origin"];
   scan?: string;
   error?: string;
+  /** Guests may see it. */
+  shared?: boolean;
   created: string;
   status: "ready" | "reading" | "unread";
 }

@@ -13,6 +13,9 @@ SAMPLES = ROOT / "samples"
 # Scores written by the API go to a throwaway folder, never /data or the compose volume.
 os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="sheet-piano-test-")
 os.environ["SAMPLES_DIR"] = str(SAMPLES)
+# The test client comes in by port 80 as "testserver": it is the admin, if not said otherwise
+os.environ["ADMIN_PORT"] = "80"
+os.environ["ADMIN_HOSTS"] = "testserver,localhost"
 # Outside Docker, use the SoundFont the soundfont service downloaded into ./soundfonts.
 if not Path(os.environ.get("SOUNDFONT_DIR", "/soundfonts")).is_dir():
     os.environ["SOUNDFONT_DIR"] = str(ROOT / "soundfonts")
