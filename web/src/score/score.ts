@@ -1,6 +1,6 @@
 // Opening, engraving and arranging a score: render, parts mixer, clefs, key, info and exports.
 
-import { api } from "../services/api";
+import { api, postJson } from "../services/api";
 import { playNotes } from "./audition";
 import { el, h, setStatus, statusIs } from "../core/dom";
 import { activeKeyList, markRange, paintKeys } from "./keyboard";
@@ -387,7 +387,7 @@ function buildParts(): void {
     new Option("Highest sounding note", "auto"),
     ...staves.map((s) => new Option(labelFor(s.n), String(s.n))),
   );
-  const many = staves.length >= 2;
+  const many = staves.length >= 1;
   el.partsTools.hidden = !many;
   el.partsEmpty.hidden = many;
   if (!many) return;
@@ -449,12 +449,11 @@ function buildParts(): void {
           "div",
           { class: "flex min-w-0 items-center gap-2" },
           dot,
-          h("span", { class: "min-w-0 flex-1 truncate text-sm font-semibold", title: name, textContent: name.replace(/\s*\(.*\)$/, "") }),
-          clef,
+          nameButton(s.n, name),
           mute,
           solo,
         ),
-        h("div", { class: "flex items-center gap-2" }, volume, shown),
+        h("div", { class: "flex items-center gap-2" }, clef, volume, shown),
       );
       li.dataset.n = String(s.n);
       return li;
@@ -463,10 +462,57 @@ function buildParts(): void {
   syncPartButtons();
 }
 
+/** The name of a staff; a click turns it into a field. */
+function nameButton(n: number, name: string): HTMLElement {
+  const plain = state.staves.find((s) => s.n === n)?.name ?? name.replace(/\s*\(.*\)$/, "");
+  const b = h("button", { type: "button", class: "staff-name", title: `${name}. Click to rename` }, plain);
+  b.setAttribute("aria-label", `Rename ${name}`);
+  b.addEventListener("click", () => {
+    const input = h("input", { type: "text", class: "input staff-field", value: plain, maxLength: 60, placeholder: "As it was" });
+    input.setAttribute("aria-label", `New name for ${name}`);
+    let done = false;
+    const end = (save: boolean) => {
+      if (done) return;
+      done = true;
+      const text = input.value.trim();
+      input.replaceWith(b);
+      if (save && text !== plain) void renameStaff(n, text);
+      else b.focus();
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") end(true);
+      else if (e.key === "Escape") end(false);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    input.addEventListener("blur", () => end(true));
+    b.replaceWith(input);
+    input.focus();
+    input.select();
+  });
+  return b;
+}
+
+/** An empty name gives the one back that was read. */
+async function renameStaff(n: number, name: string): Promise<void> {
+  const id = state.id;
+  if (!id) return;
+  try {
+    await postJson(`/api/scores/${id}/staves`, { names: { [n]: name } }, "PATCH");
+    if (id !== state.id) return;
+    await render({ reloadAudio: false, keepPosition: true });
+    buildParts();
+    el.parts.querySelector<HTMLElement>(`[data-n="${n}"] .staff-name`)?.focus();
+  } catch (e) {
+    setStatus(`It couldn't be renamed: ${(e as Error).message}`, "error");
+  }
+}
+
 function syncPartButtons(): void {
   for (const li of el.parts.children) {
     const n = Number((li as HTMLElement).dataset.n);
-    const [mute, solo] = li.querySelectorAll("button");
+    const [mute, solo] = li.querySelectorAll("button.chip");
     mute?.setAttribute("aria-pressed", String(state.muted.has(n)));
     solo?.setAttribute("aria-pressed", String(state.solo === n));
     li.classList.toggle("opacity-45", !audibleStaff(n));

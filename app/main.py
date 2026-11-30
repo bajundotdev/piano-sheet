@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import abc, analysis, barcheck, config, edit, engrave, omr, place, printed, silent, synth
+from . import abc, analysis, barcheck, config, edit, engrave, omr, place, printed, silent, staffnames, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
@@ -500,6 +500,31 @@ def rename_score(score_id: str, body: Rename) -> dict[str, Any]:
     return meta
 
 
+class StaffNames(BaseModel):
+    """Staff numbers with their new names; an empty one gives the name back that was there."""
+
+    names: dict[int, Annotated[str, Field(max_length=200)]] = Field(max_length=200)
+
+
+def _staff_names(d: Path) -> dict[int, str]:
+    return {int(n): name for n, name in _meta(d).get("staffNames", {}).items()}
+
+
+@app.patch("/api/scores/{score_id}/staves")
+def rename_staves(score_id: str, body: StaffNames) -> dict[str, Any]:
+    if any(not 1 <= n <= 200 for n in body.names):
+        raise HTTPException(422, "Staves are numbered from 1.")
+    with _lock(score_id):
+        d = _score_dir(score_id)
+        names = staffnames.clean({**_staff_names(d), **body.names})
+        _write_meta(d, {**_meta(d), "staffNames": {str(n): name for n, name in names.items()}})
+        # What the names are written in; the sound is the same
+        for pattern in ("cache_t*.mid", "cache_thumb.svg", "cache_named_*"):
+            for f in d.glob(pattern):
+                f.unlink(missing_ok=True)
+    return {"names": names}
+
+
 @app.delete("/api/scores/{score_id}", status_code=204)
 def delete_score(score_id: str) -> None:
     """Delete a score with its uploaded file and cached audio, for good."""
@@ -762,6 +787,7 @@ def render(
             clefs=_parse_clefs(clefs),
             expressive=expressive,
             layout=layout,
+            names=_staff_names(d),
         )
     except engrave.EngraveError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -775,7 +801,7 @@ def thumbnail(score_id: str) -> FileResponse:
     with _lock(score_id):
         if not kept.exists():
             try:
-                _write_bytes_atomic(kept, engrave.first_page(_notation(d)).encode("utf-8"))
+                _write_bytes_atomic(kept, engrave.first_page(_notation(d), _staff_names(d)).encode("utf-8"))
             except engrave.EngraveError as exc:
                 raise HTTPException(422, str(exc)) from exc
     headers = {"Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"}
@@ -901,7 +927,12 @@ def _midi(
             _write_bytes_atomic(
                 out,
                 engrave.midi_bytes(
-                    _notation(d), transpose=transpose, mute=mute, levels=levels, expressive=expressive
+                    _notation(d),
+                    transpose=transpose,
+                    mute=mute,
+                    levels=levels,
+                    expressive=expressive,
+                    names=_staff_names(d),
                 ),
             )
         except engrave.EngraveError as exc:
@@ -971,6 +1002,9 @@ def musicxml(score_id: str, transpose: Transpose = 0) -> FileResponse:
                         analysis.to_musicxml(src, out, transpose)
                 except Exception as exc:
                     raise HTTPException(422, f"Couldn't convert to MusicXML: {exc}") from exc
+    if names := _staff_names(d):
+        with _lock(score_id):
+            out = staffnames.named_copy(out, d / f"cache_named_{transpose}.musicxml", names)
     return FileResponse(out, media_type="application/vnd.recordare.musicxml+xml", filename=f"{meta['name']}.musicxml")
 
 

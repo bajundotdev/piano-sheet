@@ -57,6 +57,8 @@
   .dot[data-tone="ok"] { background: var(--color-ok); }
   .dot[data-tone="warm"] { background: var(--color-warm); }
 
+  .staff-name { @apply min-w-0 flex-1 truncate rounded-md px-1 py-1 text-left text-sm font-semibold; &:hover { background: var(--color-raised); } }
+  .staff-field { @apply h-8 min-w-0 flex-1 px-1.5 font-semibold; }
   /* The colour of a staff, as a dot */
   .colour {
     @apply size-5 shrink-0 cursor-pointer appearance-none rounded-full border-0 bg-transparent p-0;

@@ -45,6 +45,7 @@ Set `WITH_OMR=1` only if you want standalone CPU OMR baked directly into the Mac
 - **Score:** **View** and **Edit**; play, loop, tempo and key in the transport; Download and Settings. **Parts** (`\`) opens the inspector: parts and volumes, practice, audio and ABC. **Edit** (`E`) adds the palette, undo and redo, and the printed bar.
 - **Sheet layout** (at the zoom, or in Settings): A4 pages (Shift+`A`), one line without end (Shift+`W`) or one page without end (Shift+`H`); remembered on this device. **Score only** (`O`, Esc to come back) hides everything else.
 - **Play along** (`G`): choose one or more staves and play them on a piano or keyboard the microphone hears (the browser asks first; the sound stays in the page), or on the on-screen keys. The score waits for each note and moves on when it is right; the sheet, the keys and the falling notes follow. Points, streaks, stars and your best score; → skips, ← goes back, a click on a note goes on from there. The microphone works on localhost or over https.
+- **Names:** click the name of a staff in Parts to rename it. It is on the sheet (short on the lines after the first), in Play along, and in the MIDI and MusicXML exports; an empty name gives the old one back, and the reading itself isn't changed.
 - **Colours:** the dot of a staff in Parts is its colour on the sheet, the keys and the falling notes; click it to choose another.
 - **Piano roll** (`K`): the falling notes and the keys, under the sheet.
 - The layout follows the width of the workspace, not of the window, so it adapts with the rail and the inspector open or closed: from a 320 px phone to a wide screen.
@@ -94,6 +95,7 @@ Set `WITH_OMR=1` only if you want standalone CPU OMR baked directly into the Mac
 | `POST /api/scores/{id}/edit/place` `{bar, staff, onset, position, type, dots, voice, tuplet, grace}` | Put a note on a staff; `GET …/edit/bar/{index}` has the times of a bar's notes and its slurs |
 | `POST /api/scores/{id}/edit/bar/{index}/reset` | A bar back to how it was read |
 | `POST /api/scores/{id}/edit/undo`, `…/redo` | Step back or forward through the corrections |
+| `PATCH /api/scores/{id}/staves` `{names: {1: "Soprano"}}` | Name staves; an empty name gives the old one back |
 | `GET /api/scores/{id}/thumb.svg` | The first page, for the list of projects |
 | `GET /api/ai/status` | Live health, GPU name, loaded models, and latency of `ROG_AI_URL` |
 | `GET /api/note/{21..108}.wav` | one Salamander note, cached |
@@ -131,7 +133,7 @@ Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `
 
 ## Tests
 
-The full 512-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
+The full 534-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
 
 ```bash
 docker compose --profile test run --rm --build test

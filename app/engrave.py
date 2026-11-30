@@ -10,6 +10,7 @@ import mido
 import verovio
 
 from . import expressive as expressive_mod
+from . import staffnames
 from .config import NOTATION_EXT
 
 
@@ -94,6 +95,23 @@ def _set_clefs(mei: str, clefs: dict[int, str]) -> str:
     return ET.tostring(root, encoding="unicode")
 
 
+def _set_names(mei: str, names: dict[int, str]) -> str:
+    """Put names of one's own before the staves: in full on the first line, short on the others."""
+    root = ET.fromstring(mei)
+    for n, sd in _first_staff_defs(root).items():
+        if n not in names:
+            continue
+        for tag in ("label", "labelAbbr"):
+            for old in sd.findall(_q(tag)):
+                sd.remove(old)
+            sd.attrib.pop("label" if tag == "label" else "label.abbr", None)
+        for at, (tag, text) in enumerate((("label", names[n]), ("labelAbbr", staffnames.short(names[n])))):
+            element = ET.Element(_q(tag))
+            element.text = text
+            sd.insert(at, element)
+    return ET.tostring(root, encoding="unicode")
+
+
 def _clef_name(sd: ET.Element) -> str | None:
     c = sd.find(_q("clef"))
     attrs = (
@@ -156,15 +174,21 @@ def _grace_notes(mei: str) -> list[str]:
     return sorted(i for i in found if i)
 
 
-def _prepared(path: Path, options: dict, transpose: int, clefs: dict[int, str] | None) -> verovio.toolkit:
-    """A toolkit with the score loaded, clefs swapped (via MEI) and transposition applied."""
-    if not clefs:
+def _prepared(
+    path: Path, options: dict, transpose: int, clefs: dict[int, str] | None, names: dict[int, str] | None = None
+) -> verovio.toolkit:
+    """A toolkit with the score loaded, clefs swapped and staves named (via MEI) and transposition applied."""
+    if not clefs and not names:
         tk = _toolkit({**options, **_transpose_opt(transpose)})
         _load(tk, path)
         return tk
     base = _toolkit({})
     _load(base, path)
-    mei = _set_clefs(base.getMEI(), clefs)
+    mei = base.getMEI()
+    if clefs:
+        mei = _set_clefs(mei, clefs)
+    if names:
+        mei = _set_names(mei, names)
     tk = _toolkit({**options, **_transpose_opt(transpose), "inputFrom": "mei"})
     if not tk.loadData(mei):
         raise EngraveError("Verovio could not apply the clef change.")
@@ -202,6 +226,7 @@ def engrave(
     clefs: dict[int, str] | None = None,
     expressive: bool = True,
     layout: str = "tall",
+    names: dict[int, str] | None = None,
 ) -> dict:
     """Render every page to SVG plus the timemap, note pitches, and which staff each note sits on."""
     tk = _prepared(
@@ -216,6 +241,7 @@ def engrave(
         },
         transpose,
         clefs,
+        names,
     )
     pages = [tk.renderToSVG(p) for p in range(1, tk.getPageCount() + 1)]
     tk.renderToMIDI()  # must run before timemap / MIDI lookups
@@ -227,6 +253,11 @@ def engrave(
     pitches = _extract_pitches(tk, timemap)
     mei = tk.getMEI()
     staves, note_staff = _staff_info(mei)
+    if names:
+        original = {s["n"]: s["label"] for s in _staff_info(_own_mei(path))[0]}
+        for staff in staves:
+            if staff["n"] in names:
+                staff.update(label=original.get(staff["n"]), name=names[staff["n"]])
     if expressive:
         plan = expressive_mod.build_performance_plan(
             path, mei, timemap, pitches, note_staff, staves, transpose=transpose
@@ -247,12 +278,21 @@ def engrave(
     }
 
 
-def first_page(path: Path) -> str:
-    """The first page as a picture: an A4 sheet with the music as small as it is printed."""
-    tk = _toolkit(
-        {"pageWidth": 2100, "pageHeight": 2970, "scale": 30, "breaks": "auto", "svgViewBox": True, "footer": "none", "header": "auto"}
-    )
+def _own_mei(path: Path) -> str:
+    tk = _toolkit({})
     _load(tk, path)
+    return tk.getMEI()
+
+
+def first_page(path: Path, names: dict[int, str] | None = None) -> str:
+    """The first page as a picture: an A4 sheet with the music as small as it is printed."""
+    tk = _prepared(
+        path,
+        {"pageWidth": 2100, "pageHeight": 2970, "scale": 30, "breaks": "auto", "svgViewBox": True, "footer": "none", "header": "auto"},
+        0,
+        None,
+        names,
+    )
     if not tk.getPageCount():
         raise EngraveError("There is nothing to draw.")
     return tk.renderToSVG(1)
@@ -269,6 +309,7 @@ def midi_bytes(
     mute: frozenset[int] = frozenset(),
     levels: dict[int, int] | None = None,
     expressive: bool = True,
+    names: dict[int, str] | None = None,
 ) -> bytes:
     """Render score MIDI. Track 0 holds the tempo curve and track n holds staff n; muted staves get
     their note-ons at velocity 0 so every timing and controller event stays in place. `levels` maps a
@@ -289,6 +330,8 @@ def midi_bytes(
         plan = expressive_mod.build_performance_plan(
             path, mei, timemap, pitches, note_staff, staves, transpose=transpose
         )
+        for staff in staves:
+            staff["label"] = (names or {}).get(staff["n"], staff["label"])
         return expressive_mod.render_expressive_midi(plan, staves, mute=mute, levels=levels)
     mid = mido.MidiFile(file=io.BytesIO(base64.b64decode(b64)))
     for n, track in enumerate(mid.tracks):
@@ -311,6 +354,9 @@ def midi_bytes(
         if not has_reverb and channels:
             for ch in reversed(channels):
                 track.insert(0, mido.Message("control_change", channel=ch, control=91, value=REVERB_SEND, time=0))
+        if names and n in names:
+            track[:] = [m for m in track if m.type != "track_name"]
+            track.insert(0, mido.MetaMessage("track_name", name=names[n], time=0))
         if n and levels and n in levels:
             expressive_mod.set_track_volume(track, expressive_mod.staff_channel(n - 1), levels[n])
     if mid.tracks:

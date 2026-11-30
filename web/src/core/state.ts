@@ -94,9 +94,14 @@ export function assignColours(): void {
 /** The colour of a staff, for CSS. */
 export const colourVar = (n: number): string => state.tints[n] ?? `var(--color-${state.colour[n] ?? "p1"})`;
 
+/** Tenor 1 is T1, as on the sheet's later lines. */
+export const initials = (name: string): string =>
+  (name.match(/\d+|\p{L}+/gu) ?? []).map((w) => (/^\d/.test(w) ? w : w[0]!.toUpperCase())).join("").slice(0, 4);
+
 export function labelFor(n: number, short = false): string {
   const s = state.staves.find((x) => x.n === n);
   if (!s) return "";
+  if (s.name) return short ? `${initials(s.name)} ` : s.name;
   // A two-staff piano score (one "Piano" label, or none) reads as right and left hand.
   const pianoPair = state.staves.length === 2 && state.staves.every((x) => !x.label || isPianoLabel(x));
   if (!short && pianoPair) return n === state.staves[0]?.n ? "Right hand" : "Left hand";

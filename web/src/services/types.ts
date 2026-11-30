@@ -76,6 +76,8 @@ export interface TimemapEntry {
 export interface Staff {
   n: number;
   label: string | null;
+  /** A name of one's own, instead of the label. */
+  name?: string;
   clef: string | null;
 }
 
