@@ -17,6 +17,16 @@ SAMPLE_RATE = int(os.environ.get("SAMPLE_RATE", "44100"))
 # Who comes in by the admin port may change everything; on any other port the app is for looking, listening and playing
 ADMIN_PORT = int(os.environ.get("ADMIN_PORT", "8000"))
 GUEST_PORT = int(os.environ.get("GUEST_PORT", "8080"))  # 0: no guests
+
+
+def _addresses(name: str) -> list[str]:
+    return [a.strip() for a in os.environ.get(name, "").split(",") if a.strip()] or ["0.0.0.0"]  # noqa: S104
+
+
+# Which addresses to listen on. In a container of its own that is all of them, and what is published decides who can
+# come in; sharing the host's network, name them.
+ADMIN_LISTEN = _addresses("ADMIN_LISTEN")
+GUEST_LISTEN = _addresses("GUEST_LISTEN")
 # The names the admin port answers to, against other sites in the same browser
 ADMIN_HOSTS = frozenset(
     h.strip().lower() for h in os.environ.get("ADMIN_HOSTS", "localhost,127.0.0.1,::1").split(",") if h.strip()

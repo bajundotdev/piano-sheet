@@ -57,7 +57,7 @@ export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {})
   go({ screen: "score", id: meta.id });
   markOpened(meta.id);
   el.title.textContent = meta.name;
-  document.title = `${meta.name} · Sheet Piano`;
+  document.title = `${meta.name} · Piano Sheet`;
   el.facts.textContent = meta.origin === "omr" ? "Read from a scan with homr. Check it against the original." : "";
   el.tabAbc.hidden = meta.format !== "abc" || !isAdmin();
   if (meta.format === "abc" && isAdmin()) {
@@ -102,7 +102,7 @@ function applyInfo(): void {
   showChecks(seekTo);
   if (info.title && state.meta.origin === "omr" && !state.meta.renamed) {
     el.title.textContent = info.title;
-    document.title = `${info.title} · Sheet Piano`;
+    document.title = `${info.title} · Piano Sheet`;
   }
   const facts: string[] = [];
   if (info.composer) facts.push(info.composer);

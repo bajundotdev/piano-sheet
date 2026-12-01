@@ -53,7 +53,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     _sweep_temp_files()
 
 
-app = FastAPI(title="Sheet Piano", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Piano Sheet", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 SCORES_DIR.mkdir(parents=True, exist_ok=True)
 
 _locks: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
@@ -197,13 +197,17 @@ def _role(request: Request) -> str:
 Role = Annotated[str, Depends(_role)]
 
 
+def _for_guests(meta: dict[str, Any]) -> bool:
+    """Guests have every score of the admin's that can be read, except the ones hidden from them."""
+    return meta.get("shared", True) is True and not meta.get("unread")
+
+
 def _shared(score_id: str) -> bool:
-    """Whether guests may have a score. Samples are for everyone; anything else once the admin has shared it."""
     try:
         meta = _meta(_score_dir(score_id))
     except (HTTPException, OSError, ValueError):
         return False
-    return bool(meta.get("shared")) and not meta.get("unread")
+    return _for_guests(meta)
 
 
 def _for(role: str, meta: dict[str, Any]) -> dict[str, Any]:
@@ -523,7 +527,7 @@ def update_text(score_id: str, body: TextScore) -> dict[str, Any]:
 
 @app.get("/api/scores")
 def saved_scores(role: Role) -> list[dict[str, Any]]:
-    """Everything opened or written so far, newest first; for guests what is shared. Samples are listed only once they've
+    """Everything opened or written so far, newest first; for guests what isn't hidden. Samples are listed only once they've
     been edited."""
     with _scans_lock:
         reading = {v["scoreId"] for v in _scans.values() if v["status"] == "running"}
@@ -531,10 +535,12 @@ def saved_scores(role: Role) -> list[dict[str, Any]]:
     for d, meta in _all_meta():
         if meta["origin"] == "sample" and not meta.get("edited"):
             continue
-        if role != access.ADMIN and (not meta.get("shared") or meta.get("unread")):
+        if role != access.ADMIN and not _for_guests(meta):
             continue
-        told = ("scan", "error", "shared") if role == access.ADMIN else ()
+        told = ("scan", "error") if role == access.ADMIN else ()
         row = {k: meta[k] for k in ("id", "name", "format", "origin", "created", *told) if k in meta}
+        if role == access.ADMIN:
+            row["shared"] = meta.get("shared", True)
         if "created" not in row:  # kept before the date was recorded
             kept = d / Path(meta.get("scan") or meta["source"]).name
             stamp = (kept if kept.exists() else d / "meta.json").stat().st_mtime
@@ -569,7 +575,7 @@ class Share(BaseModel):
 
 @app.put("/api/scores/{score_id}/shared")
 def share_score(score_id: str, body: Share) -> dict[str, Any]:
-    """Let guests see a score, or not any more."""
+    """Hide a score from guests, or let them see it again."""
     with _lock(score_id):
         d = _score_dir(score_id)
         meta = _meta(d)

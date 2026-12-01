@@ -77,7 +77,7 @@ needs_ui = pytest.mark.skipif(not (main.WEB_DIR / "index.html").is_file(), reaso
 def test_ui_is_served_and_revalidated(client):
     r = client.get("/")
     assert r.status_code == 200
-    assert "<title>Sheet Piano</title>" in r.text
+    assert "<title>Piano Sheet</title>" in r.text
     assert r.headers["cache-control"] == "no-cache"
     assert "no-cache" not in client.get("/api/health").headers.get("cache-control", "")
 
@@ -104,7 +104,7 @@ def test_frontend_mount_and_cache_middleware_with_synthetic_ui(tmp_path):
 
     dist = tmp_path / "dist"
     (dist / "assets").mkdir(parents=True)
-    (dist / "index.html").write_text("<!doctype html><title>Sheet Piano</title><script src='/assets/app-1a2b.js'></script>")
+    (dist / "index.html").write_text("<!doctype html><title>Piano Sheet</title><script src='/assets/app-1a2b.js'></script>")
     (dist / "assets" / "app-1a2b.js").write_text("console.log('ok');")
 
     sub = FastAPI()
@@ -119,7 +119,7 @@ def test_frontend_mount_and_cache_middleware_with_synthetic_ui(tmp_path):
     with TestClient(sub) as c:
         home = c.get("/")
         assert home.status_code == 200
-        assert "<title>Sheet Piano</title>" in home.text
+        assert "<title>Piano Sheet</title>" in home.text
         assert home.headers["cache-control"] == "no-cache"
 
         asset = c.get("/assets/app-1a2b.js")
@@ -395,7 +395,7 @@ def test_using_a_volume_mix_again_keeps_its_etag(client, satb_id):
     """The player asks for parts of the file; a new ETag would make it start over."""
     first, again = (client.get(f"/api/scores/{satb_id}/score.mid", params={"levels": "1:40"}) for _ in range(2))
     assert first.headers["etag"] == again.headers["etag"]
-    assert first.headers["cache-control"] == "no-cache"
+    assert first.headers["cache-control"] == "private, no-cache"
 
 
 def test_only_the_volume_mixes_used_last_are_kept(client, satb_id):

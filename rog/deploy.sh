@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Idempotent one-command deployment of Sheet Piano's CUDA GPU AI worker to Bajun's ROG laptop.
+# Idempotent one-command deployment of Piano Sheet's CUDA GPU AI worker to Bajun's ROG laptop.
 #
 # Discovered ROG Laptop Target (Tailscale + SSH key pre-configured):
 #   SSH / Tailscale MagicDNS : rog-ai
@@ -98,7 +98,7 @@ if [[ "${MODE}" == "user-service" ]]; then
     mkdir -p \"\$HOME/.config/systemd/user\"
     cat > \"\$HOME/.config/systemd/user/sheet-piano-rog.service\" <<UNIT
 [Unit]
-Description=Sheet Piano ROG CUDA GPU AI Worker
+Description=Piano Sheet ROG CUDA GPU AI Worker
 After=network-online.target
 
 [Service]

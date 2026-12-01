@@ -23,7 +23,7 @@ function describe(r: SavedScore): string {
   if (r.status === "unread") return r.error ? "Couldn't be read. Open it to try again." : "Not read yet. Open it to read it.";
   if (!isAdmin()) return when.format(new Date(r.created));
   const kind = r.scan ? `Scan (${r.scan.split(".").pop()?.toUpperCase() ?? ""})` : FORMATS[r.format] ?? r.format;
-  return `${kind}, ${when.format(new Date(r.created))}${r.shared ? ", shared with guests" : ""}`;
+  return `${kind}, ${when.format(new Date(r.created))}${r.shared === false ? ", hidden from guests" : ""}`;
 }
 
 async function attempt(task: Promise<void>, failed: string): Promise<boolean> {
@@ -48,8 +48,8 @@ async function remove(r: SavedScore): Promise<void> {
 }
 
 async function share(r: SavedScore): Promise<void> {
-  if (!(await attempt(shareScore(r.id, !r.shared), "That couldn't be changed"))) return;
-  setStatus(r.shared ? `Guests no longer see ${r.name}.` : `Guests can now play ${r.name}.`, "ok");
+  if (!(await attempt(shareScore(r.id, r.shared === false), "That couldn't be changed"))) return;
+  setStatus(r.shared === false ? `Guests can now play ${r.name}.` : `Guests no longer see ${r.name}.`, "ok");
 }
 
 function menuFor(r: SavedScore): HTMLElement {
@@ -60,7 +60,7 @@ function menuFor(r: SavedScore): HTMLElement {
     return b;
   };
   const menu = h("div", { class: "menu", id: "menu-project", popover: "auto" }, item("pencil", "Rename…", () => void rename(r)));
-  if (r.status === "ready") menu.append(item("people", r.shared ? "Stop sharing with guests" : "Share with guests", () => void share(r)));
+  if (r.status === "ready") menu.append(item("people", r.shared === false ? "Show to guests" : "Hide from guests", () => void share(r)));
   if (r.status !== "reading") menu.append(item("bin", "Delete…", () => void remove(r)));
   menu.addEventListener("toggle", (e) => (e as ToggleEvent).newState === "closed" && setTimeout(() => menu.remove()));
   document.body.append(menu);
@@ -96,7 +96,7 @@ function draw(): void {
   el.asGrid.setAttribute("aria-pressed", String(layout === "grid"));
   el.asList.setAttribute("aria-pressed", String(layout === "list"));
   el.projectsCount.textContent = found.length === rows.length ? `${rows.length} ${isAdmin() ? "project" : "piece"}${rows.length === 1 ? "" : "s"}` : `${found.length} of ${rows.length}`;
-  const nothing = problem || (loading ? "Looking for your scores…" : rows.length ? "Nothing matches." : isAdmin() ? "What you open is kept here, so you can open it again." : "No music has been shared yet. Try one of the samples on the first page.");
+  const nothing = problem || (loading ? "Looking for your scores…" : rows.length ? "Nothing matches." : isAdmin() ? "What you open is kept here, so you can open it again." : "There is no music here yet. Try one of the samples on the first page.");
   el.projectsEmpty.textContent = nothing;
   el.projectsEmpty.hidden = found.length > 0 && !problem;
 }

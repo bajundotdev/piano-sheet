@@ -1,4 +1,4 @@
-"""FastAPI CUDA GPU AI Worker for Sheet Piano (runs on the ROG Laptop NVIDIA GPU).
+"""FastAPI CUDA GPU AI Worker for Piano Sheet (runs on the ROG Laptop NVIDIA GPU).
 
 Endpoints:
   - GET  /health         : GPU name/VRAM, CUDA & ONNX providers, Ollama VLM status, loaded models
@@ -883,7 +883,7 @@ def _compute_expressive_plan(notes: list[dict[str, Any]], markings: dict[str, An
 
 # ---------- FastAPI Application ----------
 
-app = FastAPI(title="Sheet Piano ROG GPU AI Worker", version="1.1.0")
+app = FastAPI(title="Piano Sheet ROG GPU AI Worker", version="1.1.0")
 app.add_middleware(_BearerAuthMiddleware)
 
 

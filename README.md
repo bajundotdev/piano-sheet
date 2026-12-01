@@ -1,4 +1,4 @@
-# Sheet Piano
+# Piano Sheet
 
 Open MusicXML, MXL, ABC, MEI or Humdrum (or a PNG/JPG/PDF scan read with `homr` + open-source annotation OCR) in the browser. The score is engraved with Verovio and played on the Salamander Grand Piano through FluidSynth with expressive phrasing, dynamics, rubato, and sustain pedaling. While it plays, the current bar and sounding notes stay locked to `<1 ms` on the sheet, notes fall towards a labelled 88-key keyboard, and the keys light up in each part's colour.
 
@@ -29,12 +29,16 @@ Two pages, decided by the port a visitor comes in by (no signing in yet):
 
 | Page | Address | May |
 |---|---|---|
-| Admin | http://localhost:8000, on this computer only | everything: upload, edit, share, download, delete |
-| Guests | `http://<this computer>:8080` | look, listen, practise and play along, in samples and in what the admin shared |
+| Admin | http://localhost:8000, on this computer only | everything: upload, edit, hide from guests, download, delete |
+| Guests | `http://<this computer>:8080` | look, listen, practise and play along, in samples and in every score of the admin's |
 
-**Share a score:** Projects, the dots of a score, *Share with guests*. Nothing is shared until then. The server refuses guests whatever isn't on its list (`app/access.py`), so a new route is closed to them until it is added; what they hear is streamed to the browser, so it can't be kept from a determined one. `ADMIN_BIND`, `ADMIN_HOSTS`, `GUEST_BIND`, `GUEST_PORT` and `GUEST_JOBS` are explained in `.env.example`. The container runs read-only, without capabilities.
+**Hide a score from guests:** Projects, the dots of a score, *Hide from guests*. Until then guests have everything the admin uploads, so anyone who can open the guests' page can play it. The server refuses guests whatever isn't on its list (`app/access.py`), so a new route is closed to them until it is added; what they hear is streamed to the browser, so it can't be kept from a determined one. `ADMIN_BIND`, `ADMIN_HOSTS`, `GUEST_BIND`, `GUEST_PORT` and `GUEST_JOBS` are explained in `.env.example`. The container runs read-only, without capabilities.
 
 For guests beyond your own network, put a reverse proxy with https in front of the guest port only: browsers give the microphone to https or localhost pages alone. The admin port must never be proxied to the internet.
+
+**On the ROG laptop, for now:** `./rog/host-app.sh` builds the app for the ROG, sends it there and starts it next to the AI worker: admin on `http://rog-ai:8100`, guests on `http://rog-ai:8101`, both reachable over Tailscale only. `--stop` takes it down; its scores stay in the volume `sheet-piano-scores` there.
+
+`./rog/tunnel.sh` puts the guest page, and only that, on https://pianosheet.bajun.dev through a Cloudflare tunnel that runs on the ROG (setting it up once is in the script); `--stop` takes it offline. It works while the ROG is on.
 
 On first start, the `soundfont` service downloads the Salamander SF2 (310 MB download, 1.27 GB on disk) into `./soundfonts`. Later starts skip the download.
 
@@ -146,7 +150,7 @@ Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `
 
 ## Tests
 
-The full 623-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
+The full 627-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
 
 ```bash
 docker compose --profile test run --rm --build test

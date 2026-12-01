@@ -27,7 +27,7 @@ services:
     ports:
       # The admin: edits, uploads, downloads. On this computer only, unless ADMIN_BIND says otherwise.
       - "${ADMIN_BIND:-127.0.0.1}:${PORT:-8000}:8000"
-      # Everyone else: looks, listens and plays what the admin has shared.
+      # Everyone else: looks, listens and plays the admin's scores.
       - "${GUEST_BIND:-0.0.0.0}:${GUEST_PORT:-8080}:8080"
     read_only: true
     tmpfs:

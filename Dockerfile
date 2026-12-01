@@ -2,7 +2,7 @@
 FROM ghcr.io/astral-sh/uv:0.11.14 AS uv
 
 # The UI: TypeScript + Tailwind, type-checked and bundled by Vite into web/dist.
-FROM node:24-slim AS web
+FROM --platform=$BUILDPLATFORM node:24-slim AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund

@@ -7,9 +7,15 @@ import uvicorn
 from . import config
 
 
+def addresses() -> list[tuple[str, int]]:
+    """Where to listen. One port for both is the admin's, so it listens only where the admin may come in."""
+    guests = [] if config.GUEST_PORT == config.ADMIN_PORT else [(a, config.GUEST_PORT) for a in config.GUEST_LISTEN]
+    return [(a, p) for a, p in dict.fromkeys([*((a, config.ADMIN_PORT) for a in config.ADMIN_LISTEN), *guests]) if p]
+
+
 def main() -> None:
-    ports = dict.fromkeys(p for p in (config.ADMIN_PORT, config.GUEST_PORT) if p)
-    sockets = [socket.create_server(("0.0.0.0", port), backlog=512) for port in ports]  # noqa: S104 - in a container
+    # An address that isn't there yet, such as a VPN's while the computer starts, ends this; the container starts again
+    sockets = [socket.create_server(address, backlog=512) for address in addresses()]
     server = uvicorn.Server(
         uvicorn.Config(
             "app.main:app",

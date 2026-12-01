@@ -42,7 +42,7 @@ function showName(meta: ScoreMeta): void {
   if (state.id !== meta.id) return;
   state.meta = meta;
   el.title.textContent = meta.name;
-  if (onScore()) document.title = `${meta.name} · Sheet Piano`;
+  if (onScore()) document.title = `${meta.name} · Piano Sheet`;
 }
 
 // ---------- screens ----------
@@ -53,11 +53,11 @@ async function showRoute(): Promise<void> {
     pause();
     mode.set("view");
     stopMic();
-    document.title = r.screen === "projects" ? "Projects · Sheet Piano" : "Sheet Piano";
+    document.title = r.screen === "projects" ? "Projects · Piano Sheet" : "Piano Sheet";
     return;
   }
   if (r.id === state.id) {
-    document.title = `${el.title.textContent} · Sheet Piano`;
+    document.title = `${el.title.textContent} · Piano Sheet`;
     return;
   }
   if (!(await openById(r.id))) go({ screen: "home" }, { replace: true });

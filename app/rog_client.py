@@ -1,4 +1,4 @@
-"""Streamlined persistent HTTP client from Sheet Piano (Mac) to the ROG Laptop GPU AI worker."""
+"""Streamlined persistent HTTP client from Piano Sheet (Mac) to the ROG Laptop GPU AI worker."""
 
 from __future__ import annotations
 

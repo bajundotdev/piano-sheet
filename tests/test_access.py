@@ -40,28 +40,36 @@ def test_who_is_who(admin, guest):
     assert r.json() == {"role": "guest"} and r.headers["cache-control"] == "no-store"
 
 
+def test_what_belongs_to_a_score_isnt_kept_by_proxies(guest, shared):
+    for part in ("", "/info", "/thumb.svg"):
+        r = guest.get(f"/api/scores/{shared}{part}")
+        assert r.status_code == 200 and r.headers["cache-control"] == "private, no-cache", part
+
+
 def test_headers_dont_make_an_admin(guest):
     for name, value in (("Host", "testserver"), ("Host", "testserver:80"), ("X-Forwarded-Port", "80"), ("X-Forwarded-Host", "localhost:80"), ("Forwarded", "host=localhost:80")):
         assert guest.get("/api/session", headers={name: value}).json() == {"role": "guest"}
 
 
-def test_a_guest_sees_only_what_is_shared(admin, guest, sid):
-    assert all(r["id"] != sid for r in guest.get("/api/scores").json())
+def test_a_guest_has_every_score_of_the_admin_but_the_hidden(admin, guest, sid):
     paths = ("", "/render", "/info", "/thumb.svg", "/audio.wav")
-    assert {guest.get(f"/api/scores/{sid}{p}").status_code for p in paths} == {404}
-    admin.put(f"/api/scores/{sid}/shared", json={"shared": True})
+    assert {guest.get(f"/api/scores/{sid}{p}").status_code for p in paths[:4]} == {200}
     row = next(r for r in guest.get("/api/scores").json() if r["id"] == sid)
     assert set(row) <= {"id", "name", "format", "origin", "created", "status"}
-    assert {guest.get(f"/api/scores/{sid}{p}").status_code for p in paths[:4]} == {200}
+    assert next(r for r in admin.get("/api/scores").json() if r["id"] == sid)["shared"] is True
     admin.put(f"/api/scores/{sid}/shared", json={"shared": False})
-    assert guest.get(f"/api/scores/{sid}/render").status_code == 404
+    assert all(r["id"] != sid for r in guest.get("/api/scores").json())
+    assert {guest.get(f"/api/scores/{sid}{p}").status_code for p in paths} == {404}
+    assert next(r for r in admin.get("/api/scores").json() if r["id"] == sid)["shared"] is False
+    admin.put(f"/api/scores/{sid}/shared", json={"shared": True})
+    assert guest.get(f"/api/scores/{sid}/render").status_code == 200
 
 
-def test_a_scan_that_isnt_read_cant_be_shared(admin, sid):
+def test_a_scan_that_isnt_read_isnt_for_guests(admin, guest, sid):
     d = main.SCORES_DIR / sid
-    meta = main._meta(d)
-    main._write_meta(d, {**meta, "unread": True, "shared": True})
-    assert not main._shared(sid)
+    main._write_meta(d, {**main._meta(d), "unread": True})
+    assert guest.get(f"/api/scores/{sid}").status_code == 404
+    assert all(r["id"] != sid for r in guest.get("/api/scores").json())
     assert admin.put(f"/api/scores/{sid}/shared", json={"shared": True}).status_code == 409
 
 

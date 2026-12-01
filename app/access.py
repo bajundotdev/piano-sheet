@@ -15,7 +15,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 ADMIN, GUEST = "admin", "guest"
 _ID = r"(?P<id>[0-9a-f]{32})"
-# What a guest may ask for. Routes of one score also need that score to be shared.
+# What a guest may ask for. Routes of one score also need that score not to be hidden.
 _GUEST = [
     (method, re.compile(pattern))
     for method, pattern in (
@@ -83,11 +83,18 @@ class AccessMiddleware:
 
         async def send_safely(message: Message) -> None:
             if message["type"] == "http.response.start":
-                there = {k.lower() for k, _ in message.get("headers", [])}
+                headers = message.get("headers", [])
+                if scope["path"].startswith("/api/scores/"):
+                    # A proxy on the way (Cloudflare keeps .svg) must not go on showing a score hidden since
+                    kept = next((v for k, v in headers if k.lower() == b"cache-control"), b"no-cache")
+                    if kept == b"no-cache":
+                        headers = [(k, v) for k, v in headers if k.lower() != b"cache-control"]
+                        headers.append((b"cache-control", b"private, no-cache"))
+                there = {k.lower() for k, _ in headers}
                 extra = [h for h in _HEADERS if h[0] not in there]
                 if self.page_policy and b"content-security-policy" not in there:
                     extra.append((b"content-security-policy", self.page_policy))
-                message = {**message, "headers": [*message.get("headers", []), *extra]}
+                message = {**message, "headers": [*headers, *extra]}
             await send(message)
 
         problem = self._refusal(scope, role)
