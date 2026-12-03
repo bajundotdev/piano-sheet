@@ -8,7 +8,7 @@ dependencies = [
     "uvicorn[standard]>=0.54,<1",
     "python-multipart>=0.0.33",
     # The extra is called "cuda": it brings onnxruntime-gpu with its matching CUDA 13 libraries.
-    "homr[cuda] @ git+https://github.com/bajundotdev/homr@7150c70",
+    "homr[cuda] @ git+https://github.com/bajundotdev/homr@97d0b9c",
     "partitura>=1.7",
     "music21>=10.5,<11",
     "numpy>=2.0",
