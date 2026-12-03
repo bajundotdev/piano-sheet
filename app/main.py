@@ -18,15 +18,17 @@ from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import parse_qs
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi import Path as Path_
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import abc, access, analysis, barcheck, config, edit, engrave, omr, place, printed, silent, staffnames, stems, synth
+from . import abc, access, analysis, barcheck, config, edit, engrave, login, omr, place, printed, silent, staffnames, stems, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
@@ -221,8 +223,66 @@ def _for(role: str, meta: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.get("/api/session")
-def session(role: Role) -> JSONResponse:
-    return JSONResponse({"role": role}, headers={"Cache-Control": "no-store"})
+def session(request: Request, role: Role) -> JSONResponse:
+    signed_in = {"signedIn": True} if request.scope.get("signed_in") else {}
+    return JSONResponse({"role": role} | signed_in, headers={"Cache-Control": "no-store"})
+
+
+_PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"}
+
+
+def _by_https(request: Request) -> bool:
+    return "https" in (request.url.scheme, request.headers.get("x-forwarded-proto", "").lower())
+
+
+@app.get("/admin", include_in_schema=False)
+def admin_page(role: Role) -> Response:
+    """The app for who is the admin, and the way to sign in for everyone else."""
+    if role == access.ADMIN and _INDEX.is_file():
+        return FileResponse(_INDEX, media_type="text/html", headers=_PRIVATE)
+    if not login.available():
+        raise HTTPException(404, "Not Found")
+    return HTMLResponse(login.page(), headers=_PRIVATE)
+
+
+@app.get("/admin/login", include_in_schema=False)
+def admin_login_page() -> Response:
+    """Where a wrong try leaves the address."""
+    return RedirectResponse("/admin", 303, headers=_PRIVATE)
+
+
+@app.post("/admin/login", include_in_schema=False)
+async def admin_login(request: Request) -> Response:
+    if not login.available():
+        raise HTTPException(404, "Not Found")
+    if not _by_https(request):
+        raise HTTPException(403, "Signing in needs https.")
+    length = request.headers.get("content-length", "")
+    if not length.isdigit() or int(length) > 4096:
+        raise HTTPException(413, "Too long")
+    sent = parse_qs((await request.body()).decode("utf-8", "replace"), max_num_fields=8)
+    name, password = (sent.get(k, [""])[0][:200] for k in ("name", "password"))
+    who = login.caller(request.client.host if request.client else "", request.headers.get("cf-connecting-ip"))
+    try:
+        token = await run_in_threadpool(login.sign_in, name, password, who)
+    except login.Busy:
+        log.warning("Signing in refused after too many tries, from %s", who)
+        return HTMLResponse(login.page("Too many tries. Wait 15 minutes and try again."), 429, headers=_PRIVATE)
+    if token is None:
+        log.warning("Wrong name or password, from %s", who)
+        return HTMLResponse(login.page("The name or the password is wrong."), 401, headers=_PRIVATE)
+    log.info("Signed in, from %s", who)
+    answer = RedirectResponse("/admin", 303, headers=_PRIVATE)
+    answer.set_cookie(login.COOKIE, token, max_age=login.SESSION_S, path="/", secure=True, httponly=True, samesite="lax")
+    return answer
+
+
+@app.post("/admin/logout", include_in_schema=False)
+def admin_logout(request: Request) -> Response:
+    login.sign_out(access.cookie(request.scope))
+    answer = RedirectResponse("/admin", 303, headers=_PRIVATE)
+    answer.delete_cookie(login.COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+    return answer
 
 
 def _ai_worker_status(force: bool = False) -> dict[str, Any]:

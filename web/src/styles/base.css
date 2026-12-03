@@ -13,4 +13,4 @@
 }
 
 /* What only the admin, or only a guest, is shown */
-html:not([data-role="admin"]) [data-admin], html[data-role="admin"] [data-guest] { display: none !important; }
+html:not([data-role="admin"]) [data-admin], html[data-role="admin"] [data-guest], html:not([data-signed-in]) [data-signed] { display: none !important; }

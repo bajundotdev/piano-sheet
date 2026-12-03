@@ -25,7 +25,7 @@ cp .env.example .env   # optional: points ROG_AI_URL=http://rog-ai:8090 at the R
 docker compose up -d --build
 ```
 
-Two pages, decided by the port a visitor comes in by (no signing in yet):
+Two pages, decided by the port a visitor comes in by:
 
 | Page | Address | May |
 |---|---|---|
@@ -34,11 +34,11 @@ Two pages, decided by the port a visitor comes in by (no signing in yet):
 
 **Hide a score from guests:** Projects, the dots of a score, *Hide from guests*. Until then guests have everything the admin uploads, so anyone who can open the guests' page can play it. The server refuses guests whatever isn't on its list (`app/access.py`), so a new route is closed to them until it is added; what they hear is streamed to the browser, so it can't be kept from a determined one. `ADMIN_BIND`, `ADMIN_HOSTS`, `GUEST_BIND`, `GUEST_PORT` and `GUEST_JOBS` are explained in `.env.example`. The container runs read-only, without capabilities.
 
-For guests beyond your own network, put a reverse proxy with https in front of the guest port only: browsers give the microphone to https or localhost pages alone. The admin port must never be proxied to the internet.
+For guests beyond your own network, put a reverse proxy with https in front of the guest port only: browsers give the microphone to https or localhost pages alone. The admin port must never be proxied to the internet; the admin signs in at `/admin` of the guest page instead, by https only, once a login is set (`python -m app.login set <name>`, password on standard input). It is off until then. Five wrong tries from one address make it wait 15 minutes, and a login lasts 7 days.
 
 **On the ROG laptop, for now:** `./rog/host-app.sh` builds the app for the ROG, sends it there and starts it next to the AI worker: admin on `http://rog-ai:8100`, guests on `http://rog-ai:8101`, both reachable over Tailscale only. `--stop` takes it down; its scores stay in the volume `sheet-piano-scores` there.
 
-`./rog/tunnel.sh` puts the guest page, and only that, on https://pianosheet.bajun.dev through a Cloudflare tunnel that runs on the ROG (setting it up once is in the script); `--stop` takes it offline. It works while the ROG is on.
+`./rog/tunnel.sh` puts the guest page, and only that, on https://pianosheet.bajun.dev through a Cloudflare tunnel that runs on the ROG (setting it up once is in the script); `--stop` takes it offline. It works while the ROG is on. `./rog/admin-login.sh` makes the login for https://pianosheet.bajun.dev/admin, or a new one, which signs everyone out; `--off` removes it.
 
 On first start, the `soundfont` service downloads the Salamander SF2 (310 MB download, 1.27 GB on disk) into `./soundfonts`. Later starts skip the download.
 
@@ -151,7 +151,7 @@ Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `
 
 ## Tests
 
-The full 627-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
+The full 669-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
 
 ```bash
 docker compose --profile test run --rm --build test

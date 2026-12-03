@@ -19,6 +19,7 @@ body { display: grid; grid-template-columns: auto minmax(0, 1fr); height: 100dvh
   &[aria-current="page"] { background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-line); }
   &[aria-current="page"] .icon { color: var(--color-accent-strong); }
 }
+.rail-foot form > .rail-item { width: 100%; }
 .rail-item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-recents { display: grid; grid-template-columns: minmax(0, 1fr); gap: .125rem; margin-top: .75rem; }
 .rail-recents li { min-width: 0; }

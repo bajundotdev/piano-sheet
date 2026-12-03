@@ -1,6 +1,6 @@
 """
-Who may do what. There is no signing in yet: whoever comes in by the admin port, which is published on this computer
-only, is the admin; everyone else is a guest, who looks, listens and plays. A guest is refused whatever isn't listed
+Who may do what. Whoever comes in by the admin port, which is published on this computer only, is the admin, and so is
+who signed in (app/login.py); everyone else is a guest, who looks, listens and plays. A guest is refused whatever isn't listed
 here, so a new route is closed to guests until it is put on the list.
 """
 
@@ -9,9 +9,12 @@ import contextlib
 import json
 import re
 from collections.abc import Callable
+from http.cookies import CookieError, SimpleCookie
 from urllib.parse import parse_qs, urlsplit
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from . import login
 
 ADMIN, GUEST = "admin", "guest"
 _ID = r"(?P<id>[0-9a-f]{32})"
@@ -35,6 +38,24 @@ _HEADERS = (
     (b"permissions-policy", b"microphone=(self), camera=(self), geolocation=()"),
     (b"cross-origin-opener-policy", b"same-origin"),
 )
+
+
+_SIGNING = ("/admin", "/admin/login", "/admin/logout")
+
+
+def cookie(scope: Scope) -> str | None:
+    """The token of who signed in, as far as it can be read."""
+    jar: SimpleCookie = SimpleCookie()
+    for name, value in scope["headers"]:
+        if name.lower() == b"cookie":
+            with contextlib.suppress(CookieError):
+                jar.load(value.decode("latin-1"))
+    return jar[login.COOKIE].value if login.COOKIE in jar else None
+
+
+def _same_site(headers: dict[str, str]) -> bool:
+    origin, host = urlsplit(headers.get("origin", "")), headers.get("host", "").lower()
+    return bool(host) and origin.scheme == "https" and origin.netloc.lower() == host
 
 
 def _hostname(host: str) -> str:
@@ -78,8 +99,10 @@ class AccessMiddleware:
             return
         server = scope.get("server")
         # The port it came in by, which a client can't make up as it can a header
-        role = ADMIN if server and server[1] == self.admin_port else GUEST
-        scope["role"] = role
+        own_port = bool(server and server[1] == self.admin_port)
+        signed_in = not own_port and login.signed_in(cookie(scope))
+        role = ADMIN if own_port or signed_in else GUEST
+        scope["role"], scope["signed_in"] = role, signed_in
 
         async def send_safely(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -108,6 +131,11 @@ class AccessMiddleware:
     def _refusal(self, scope: Scope, role: str) -> tuple[int, str] | None:
         method, path = scope["method"], scope["path"]
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        if scope.get("signed_in") or (path in _SIGNING and role == GUEST):
+            # The browser sends the cookie along whoever asks it to, so whose page asks is looked at
+            if method not in ("GET", "HEAD") and not _same_site(headers):
+                return 403, "Changes are only made from the app's own page."
+            return None
         if role == ADMIN:
             # Another site in the same browser could reach this port: it comes under its own name, or says where from
             if _hostname(headers.get("host", "")) not in self.admin_hosts:
