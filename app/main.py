@@ -708,6 +708,7 @@ class NewNote(BaseModel):
     voice: Literal[1, 2] = 1
     tuplet: Literal[0, 2, 3] = 0
     grace: bool = False
+    rest: bool = False
 
 
 def _editable(d: Path) -> Path:
@@ -850,7 +851,7 @@ def place_note(score_id: str, body: NewNote) -> dict[str, Any]:
         try:
             onset = Fraction(body.onset).limit_denominator(48)
             selected = place.put(
-                root, body.bar, body.staff, onset, body.position, body.type, body.dots, body.voice, body.tuplet, body.grace
+                root, body.bar, body.staff, onset, body.position, body.type, body.dots, body.voice, body.tuplet, body.grace, body.rest
             )
         except edit.EditError as exc:
             raise HTTPException(422, str(exc)) from exc

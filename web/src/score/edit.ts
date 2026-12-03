@@ -10,6 +10,7 @@ import { icon } from "../core/icons";
 import { route } from "../core/router";
 import { hidePrint, printWanted, showPrint, togglePrint } from "./printed";
 import { state } from "../core/state";
+import { noteIcon, restIcon } from "./valueicons";
 import type { ScoreInfo, ScoreMeta } from "../services/types";
 
 interface EditState {
@@ -45,7 +46,7 @@ const QUARTERS = [4, 2, 1, 0.5, 0.25, 0.125];
 const CLEFS = { treble: "Treble", treble8vb: "Treble 8vb", bass: "Bass", alto: "Alto", tenor: "Tenor" } as const;
 const KEYS = ["C\u266D", "G\u266D", "D\u266D", "A\u266D", "E\u266D", "B\u266D", "F", "C", "G", "D", "A", "E", "B", "F\u266F", "C\u266F"];
 /** The note that a click puts on the staff. */
-const pen = { type: 2, dots: 0, voice: 1, tuplet: 0, grace: false };
+const pen = { type: 2, dots: 0, voice: 1, tuplet: 0, grace: false, rest: false };
 /** The signs a note can have: their name in MusicXML, what they are, and how they look on a button. */
 const MARKS: [string, string, string][] = [
   ["fermata", "Fermata: hold it (H)", '<path d="M3 16a9 9 0 0 1 18 0" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="15" r="1.8" fill="currentColor"/>'],
@@ -66,7 +67,7 @@ let layoutKept: { key: string; layout: Promise<Layout> } | null = null;
 let version = 0; // of the score, so that what is known of a bar is forgotten with every change
 
 /** What isn't done with a grace note. */
-const NOT_GRACE = ["whole", "half", "dot", "triplet", "duplet", "voice1", "voice2", "rest", "tie-all", "beam", "stem", ...MARKS.map(([m]) => m)];
+const NOT_GRACE = ["whole", "half", "dot", "triplet", "duplet", "voice1", "voice2", "rest", "bar-rest", "tie-all", "beam", "stem", ...MARKS.map(([m]) => m)];
 let placing = false;
 let choosing = false; // this press chose a note, so its click doesn't place one
 let ghost: HTMLElement | null = null;
@@ -275,13 +276,17 @@ function showSelection(): void {
     } else if (placing && (name === "triplet" || name === "duplet")) {
       b.disabled = false;
       b.setAttribute("aria-pressed", String(pen.tuplet === (name === "triplet" ? 3 : 2)));
+    } else if (placing && name === "rest") {
+      b.disabled = false;
+      b.setAttribute("aria-pressed", String(pen.rest));
     } else if (placing && (name === "dot" || (TYPES as readonly string[]).includes(name))) {
       b.disabled = false;
       b.setAttribute("aria-pressed", String(name === "dot" ? pen.dots > 0 : TYPES[pen.type] === name));
     } else if (name !== "done") b.disabled = !node || (isRest && ["step-up", "step-down", "sharp", "flat", "natural", "tie", "tie-all", "chord", "beam", "stem", "slur", "grace", ...MARKS.map(([m]) => m).filter((m) => m !== "fermata")].includes(name)) || (isGrace && NOT_GRACE.includes(name));
   }
   tools.slur?.setAttribute("aria-pressed", String(Boolean(slurFrom)));
-  if (!placing) for (const n of [...TYPES, "dot", "triplet", "duplet", "grace"]) tools[n]?.removeAttribute("aria-pressed");
+  if (!placing) for (const n of [...TYPES, "dot", "triplet", "duplet", "grace", "rest"]) tools[n]?.removeAttribute("aria-pressed");
+  showLengths(placing ? pen.rest : isRest);
   for (const c of choices) c.disabled = !node;
   void showSigns(isGrace ? null : selected, barIndex());
   const i = barIndex();
@@ -292,7 +297,7 @@ function showSelection(): void {
     ? slurFrom === selected ? "Choose the last note of the slur, then press Slur again." : "Press Slur again to end it on this note."
     : !node
     ? placing
-      ? "Click on a staff to place a note."
+      ? `Click on a staff to place a ${pen.rest ? "rest" : "note"}.`
       : "Choose a note or a rest."
     : wrong
       ? `Bar ${bar ?? ""}: ${wrong.parts.map((p) => `part ${p.part} has ${p.got} instead of ${p.want}`).join(", ")}`
@@ -305,6 +310,22 @@ function showSelection(): void {
     const along = box.left < d.left + 8 || box.right > d.right - 8;
     if (down || along) node!.scrollIntoView({ block: down ? "center" : "nearest", inline: along ? "center" : "nearest" });
   }
+}
+
+let lengthsAsRests: boolean | null = null;
+
+/** The length buttons show rests while a rest is chosen or placed, notes otherwise. */
+function showLengths(rests: boolean): void {
+  if (lengthsAsRests === rests) return;
+  lengthsAsRests = rests;
+  TYPES.forEach((t, i) => {
+    const b = tools[t];
+    if (!b) return;
+    const label = `${NAMES[i]}${rests ? " rest" : ""} (${i + 1})`;
+    b.innerHTML = rests ? restIcon(i) : noteIcon(i);
+    b.title = label;
+    b.setAttribute("aria-label", label);
+  });
 }
 
 /** Press the buttons of the signs the chosen note has. */
@@ -483,7 +504,7 @@ function placeAt(x: number, y: number): void {
     const layout = await api<Layout>(`/api/scores/${id}/edit/bar/${bar}`);
     const onset = pen.grace ? leadsTo(measure, spot.staff, x, layout) : onsetAt(measure, x, layout);
     const s = await postJson<EditState>(`/api/scores/${id}/edit/place`, {
-      bar, staff, onset, position: spot.position, type: TYPES[pen.type], dots: pen.dots, voice: pen.voice, tuplet: pen.grace ? 0 : pen.tuplet, grace: pen.grace,
+      bar, staff, onset, position: spot.position, type: TYPES[pen.type], dots: pen.dots, voice: pen.voice, tuplet: pen.grace || pen.rest ? 0 : pen.tuplet, grace: pen.grace, rest: pen.rest,
     });
     if (id === state.id) await took(s, true);
   });
@@ -530,6 +551,7 @@ function setTuplet(notes: 2 | 3): void {
   if (!placing) return change("tuplet", notes, false);
   pen.tuplet = pen.tuplet === notes ? 0 : notes;
   pen.dots = 0;
+  pen.rest = false;
   showSelection();
 }
 
@@ -537,8 +559,20 @@ function setTuplet(notes: 2 | 3): void {
 function grace(long: boolean): void {
   if (!placing) return change("grace", long ? "long" : null);
   pen.grace = !pen.grace;
+  pen.rest = false;
   showSelection();
 }
+
+/** A rest for the chosen note and a note for a chosen rest, or rests for the pen. */
+function toggleRest(): void {
+  if (!placing) return change("rest");
+  pen.rest = !pen.rest;
+  if (pen.rest) [pen.grace, pen.tuplet] = [false, 0];
+  showSelection();
+}
+
+/** The whole bar a rest, in the voice of the chosen note or rest. */
+const barRest = (): void => change("bar-rest", null, false);
 
 /** The first press starts a slur, or takes off the one that starts here; the second ends it. */
 function slur(): void {
@@ -666,7 +700,7 @@ function onKey(e: KeyboardEvent): void {
     "#": () => change("alter", 1),
     b: () => change("alter", -1),
     n: () => change("alter", 0),
-    r: () => change("rest"),
+    r: () => (e.shiftKey ? barRest() : toggleRest()),
     t: () => change(e.shiftKey ? "tie-all" : "tie", null, false),
     a: () => { setPlacing(!placing); showSelection(); },
     v: () => setVoice((placing ? pen.voice : voiceNow()) === 1 ? 2 : 1),
@@ -699,14 +733,7 @@ function onKey(e: KeyboardEvent): void {
 
 // ---------- the toolbar ----------
 
-function noteIcon(kind: number): string {
-  const hollow = kind < 2;
-  const head = `<ellipse cx="7" cy="19" rx="4.6" ry="3.3" transform="rotate(-20 7 19)" ${hollow ? 'fill="none" stroke="currentColor" stroke-width="1.8"' : 'fill="currentColor"'}/>`;
-  const stem = kind > 0 ? '<path d="M11.2 18V3" stroke="currentColor" stroke-width="1.5" fill="none"/>' : "";
-  let flags = "";
-  for (let f = 0; f < kind - 2; f++) flags += `<path d="M11.2 ${3 + f * 4.2}c.4 3 4.6 3.6 3.8 7.4" stroke="currentColor" stroke-width="1.6" fill="none"/>`;
-  return `<svg viewBox="0 0 18 24" aria-hidden="true">${head}${stem}${flags}</svg>`;
-}
+
 
 function tool(name: string, label: string, content: string, act: () => void): HTMLButtonElement {
   const b = h("button", { type: "button", class: "edit-tool", title: label });
@@ -742,6 +769,7 @@ function choice(op: string, label: string, name: string, options: [string, strin
 
 function buildBar(): void {
   tools = {};
+  lengthsAsRests = null;
   const group = (label: string, ...buttons: HTMLElement[]) => {
     const g = h("div", { class: "edit-group" }, h("span", { class: "edit-label" }, label), ...buttons);
     g.setAttribute("role", "group");
@@ -771,7 +799,8 @@ function buildBar(): void {
     group("Notes",
       tool("insert", "Add a note after it (Enter)", "Add", () => change("insert")),
       tool("delete", "Take it out (Delete)", "Delete", () => change("delete", null, false)),
-      tool("rest", "Rest or note (R)", "Rest", () => change("rest")),
+      tool("rest", "Rest or note; while placing, place rests (R)", "Rest", toggleRest),
+      tool("bar-rest", "The whole bar a rest, in this voice (Shift R)", "Bar rest", barRest),
       tool("chord", "Another note above, for a chord (C; below with Shift C)", "Chord", () => change("chord", 2)),
       tool("grace", "Grace note before it; after a grace note another one (Q; without a stroke with Shift Q)", "Grace", () => grace(false)),
       tool("slash", "The stroke through a grace note (/)", "Stroke", () => change("slash", null, false)),

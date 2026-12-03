@@ -5,7 +5,7 @@ from fractions import Fraction as F
 
 import pytest
 from fastapi.testclient import TestClient
-from test_edit import n, score
+from test_edit import FOUR, n, score
 
 from app import barcheck, edit, engrave, main, place
 
@@ -329,3 +329,93 @@ def test_endpoints():
         assert client.post(f"{base}/note", json={"note": "a", "op": "key", "value": -2}).json()["undo"] == 2
         assert client.post(f"{base}/undo").json()["undo"] == 1
         assert client.post(f"{base}/place", json={**body, "voice": 3}).status_code == 422
+
+
+# ---------- rests ----------
+
+
+@pytest.mark.parametrize(("kind", "dots", "length"), [("whole", 0, 4), ("half", 0, 2), ("quarter", 0, 1), ("eighth", 0, 0.5), ("16th", 0, 0.25), ("32nd", 0, 0.125), ("quarter", 1, 1.5), ("eighth", 1, 0.75)])
+def test_every_rest_can_be_placed_and_the_bar_still_adds_up(tmp_path, kind, dots, length):
+    root = score('<note id="r"><rest measure="yes"/><duration>16</duration><voice>1</voice><staff>1</staff></note>', FOUR)
+    new = place.put(root, 0, 1, F(0), 4, kind, dots, rest=True)
+    found = events(root)
+    assert found[0] == (0, length, ["rest"]) and get(root, new).findtext("type") == kind
+    assert len(get(root, new).findall("dot")) == dots and get(root, new).find("rest").get("measure") is None
+    assert sum(e[1] for e in found) == 4, "the rest of the bar is filled with rests"
+    path = tmp_path / "s.musicxml"
+    path.write_bytes(ET.tostring(root))
+    assert barcheck.wrong_bars(path) == []
+    svg = "".join(engrave.engrave(path)["pages"])
+    assert f'id="{new}"' in svg or f'data-id="{new}"' in svg
+
+
+def test_a_rest_takes_the_place_of_rests_but_not_of_notes():
+    root = score(n("a") + n("r", None, 12, "half", dots=1))
+    new = place.put(root, 0, 1, F(2), 0, "eighth", rest=True)
+    assert events(root) == [(0, 1, ["C5"]), (1, 1, ["rest"]), (2, 0.5, ["rest"]), (2.5, 1, ["rest"]), (3.5, 0.5, ["rest"])]
+    assert get(root, new) is not None
+    with pytest.raises(edit.EditError, match="press Rest"):
+        place.put(root, 0, 1, F(0), 0, "quarter", rest=True)
+
+
+def test_a_rest_in_the_lower_voice(root):
+    new = place.put(root, 0, 1, F(1), 0, "quarter", voice=2, rest=True)
+    assert events(root, voice="2") == [(1, 1, ["rest"])] and get(root, new).findtext("voice") == "2"
+    assert len(events(root)) == 8, "the upper voice stays"
+
+
+def test_a_whole_bar_rest_in_place_of_notes_ties_and_slurs(tmp_path):
+    root = score(n("w") + n("x") + n("y") + n("z", tie=("start",)), n("a", tie=("stop",)) + n("b", "D5") + n("c", "E5") + n("d", "F5"))
+    place.apply(root, "y", "slur", "z")  # a slur inside the bar
+    place.apply(root, "z", "slur", "b")  # and one out of it
+    rest = place.apply(root, "x", "bar-rest")
+    assert events(root) == [(0, 4, ["rest"])] and get(root, rest).find("rest").get("measure") == "yes"
+    assert ties(root, "a") == [], "the tie into the next bar went with its first note"
+    starts = {s.get("number") for s in root.iter("slur") if s.get("type") == "start"}
+    stops = {s.get("number") for s in root.iter("slur") if s.get("type") == "stop"}
+    assert starts == stops, "no slur is left half"
+    path = tmp_path / "s.musicxml"
+    path.write_bytes(ET.tostring(root))
+    assert barcheck.wrong_bars(path) == []
+    assert 'class="mRest' in "".join(engrave.engrave(path)["pages"])
+    edit.apply(root, rest, "rest")  # and back to a note, as any bar's rest
+    assert events(root) == [(0, 4, ["C5"])]
+
+
+def test_a_whole_bar_rest_keeps_the_other_voice_and_a_pickup_short():
+    root = score(n("a", dur=4) + n("b", dur=4))
+    place.put(root, 0, 1, F(0), 0, "eighth", voice=2)
+    low = events(root, voice="2")
+    assert low
+    rest = place.apply(root, "a", "bar-rest")
+    assert events(root) == [(0, 2, ["rest"])], "a pickup of two beats stays two beats"
+    assert events(root, voice="2") == low and get(root, rest).find("rest").get("measure") == "yes"
+
+
+def test_placing_a_rest_through_the_api_with_undo():
+    with TestClient(main.app) as client:
+        xml = ET.tostring(score(n("a") + n("r", None, 12, "half", dots=1)))
+        sid = client.post("/api/scores/upload", files={"file": ("s.musicxml", xml, "application/xml")}).json()["id"]
+        base = f"/api/scores/{sid}/edit"
+        client.post(base)
+        r = client.post(f"{base}/place", json={"bar": 0, "staff": 1, "onset": 1, "position": 4, "type": "quarter", "rest": True}).json()
+        assert r["undo"] == 1 and client.get(f"{base}/bar/0").json()["notes"][r["selected"]] == 1
+        r = client.post(f"{base}/note", json={"note": r["selected"], "op": "bar-rest"}).json()
+        assert r["undo"] == 2 and r["checkBars"] == []
+        assert client.post(f"{base}/undo").json()["undo"] == 1
+        assert client.post(f"{base}/redo").json()["undo"] == 2
+
+
+@pytest.mark.parametrize("layout", sorted(engrave.LAYOUTS))
+def test_rests_are_drawn_in_every_layout(tmp_path, layout):
+    empty = '<note id="{}"><rest measure="yes"/><duration>16</duration><voice>1</voice><staff>1</staff></note>'
+    root = score(empty.format("r1"), empty.format("r2"), FOUR)
+    for kind, at in (("half", 0), ("quarter", 2), ("eighth", 3), ("16th", F(7, 2)), ("32nd", F(15, 4))):
+        place.put(root, 0, 1, F(at), 4, kind, rest=True)
+    dotted = place.put(root, 1, 1, F(0), 4, "quarter", 1, rest=True)
+    path = tmp_path / "s.musicxml"
+    path.write_bytes(ET.tostring(root))
+    assert barcheck.wrong_bars(path) == []
+    svg = "".join(engrave.engrave(path, layout=layout)["pages"])
+    rests = [x.get("id") for x in root.iter("note") if x.find("rest") is not None]
+    assert dotted in rests and all(f'"{r}"' in svg for r in rests), "every rest is in the drawing"

@@ -149,7 +149,7 @@ function initCommands(): void {
     { id: "help", title: "Shortcuts", keys: ["?"], group: "Everywhere", run: showHelp },
     ...(isAdmin() ? [
       ["Length, whole to thirty-second", "1–6"], ["Dot", "."], ["Triplet, duplet", "X, Shift X"], ["Place notes", "A"], ["Upper or lower voice", "V"],
-      ["Sharp, flat, natural", "# B N"], ["Up, down; by an octave with Shift", "↑ ↓"], ["Rest or note", "R"], ["Chord note above, below", "C, Shift C"],
+      ["Sharp, flat, natural", "# B N"], ["Up, down; by an octave with Shift", "↑ ↓"], ["Rest or note; rests while placing", "R"], ["Whole bar rest", "Shift R"], ["Chord note above, below", "C, Shift C"],
       ["Slur", "U"], ["Fermata, breath mark", "H ,"], ["Staccato, tenuto, accent, marcato", "' _ > ^"], ["Grace note; its stroke", "Q, /"], ["Tie, tie the whole chord", "T, Shift T"], ["Beam", "J"], ["Turn the stem", "S"], ["Add, delete", "Enter, Delete"],
       ["Undo, redo", "Cmd/Ctrl Z, Shift"], ["The printed bar", "P"], ["Next and previous note", "→ ←"],
     ] : []).map(([title, hint]) => ({ id: `edit:${title}`, title: title!, hint: hint!, group: "While editing" })),

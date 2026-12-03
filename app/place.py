@@ -207,14 +207,18 @@ def put(
     voice: int = 1,
     tuplet: int = 0,
     grace: bool = False,
+    rest: bool = False,
 ) -> str:
     """
     A note on a staff: onset in quarters from the start of the bar, position in steps from the lowest line. On a note
     of the same voice it becomes part of a chord, on a rest of a tuplet it takes its length. With a tuplet (3 or 2) the
-    first note of a new one is put there; a grace note is put before the note of that time. Returns its id.
+    first note of a new one is put there; a grace note is put before the note of that time. A rest takes the place of
+    the rests it covers, wherever it is put on the staff. Returns its id.
     """
     if kind not in edit.TYPES or dots not in (0, 1, 2) or tuplet not in (0, *tuplets.RATIOS):
         raise EditError("Unknown note value.")
+    if rest:
+        return _put_rest(root, index, staff, onset, kind, dots, voice)
     part, own_staff = part_of(root, staff)
     measures = part.findall("measure")
     if not 0 <= index < len(measures) or onset < 0:
@@ -263,6 +267,73 @@ def put(
             bar.events.extend(tuplets.fill(event, kind, tuplet))
     _finish(part, index, bar, own_staff, {name})
     return note.get("id") or ""
+
+
+def _put_rest(root: ET.Element, index: int, staff: int, onset: Fraction, kind: str, dots: int, voice: int) -> str:
+    """A rest of a value at a time of a bar, in place of the rests there."""
+    part, own_staff = part_of(root, staff)
+    measures = part.findall("measure")
+    if not 0 <= index < len(measures) or onset < 0:
+        raise EditError("There is no such bar.")
+    quarters = Fraction(edit.TYPES[kind]) * (2 - Fraction(1, 2**dots))
+    divisions = edit.divisions_at(part, index)
+    factor = 1
+    while any((x * divisions * factor).denominator != 1 for x in (quarters, onset)):
+        factor += 1
+        if factor > 64:
+            raise EditError("A rest can't start there.")
+    if factor > 1:
+        edit._scale(part, factor)
+        divisions *= factor
+    at, duration = int(onset * divisions), int(quarters * divisions)
+    if at >= edit.bar_length(part, index):
+        raise EditError("That is beyond the end of the bar.")
+    name = _voice_of(part, own_staff, voice)
+    bar = edit.read_bar(measures[index])
+    note = ET.Element("note", id=edit._new_id())
+    ET.SubElement(note, "rest")
+    ET.SubElement(note, "duration").text = str(duration)
+    ET.SubElement(note, "voice").text = name
+    edit._set_type(note, kind, dots)
+    ET.SubElement(note, "staff").text = own_staff
+    event = Event(at, duration, own_staff, name, [note])
+    try:
+        _make_room(part, index, bar, event, main=voice == 1)
+    except EditError as exc:
+        if "tuplet" in str(exc):
+            raise
+        raise EditError("A note is in the way. Choose it and press Rest to make it one.") from exc
+    bar.events.append(event)
+    if voice == 1:
+        _fill(part, index, bar, event.key, event.end)
+    _finish(part, index, bar, own_staff, {name})
+    return note.get("id") or ""
+
+
+def _op_bar_rest(root: ET.Element, place: Place, _: Any) -> str:
+    """The whole bar a rest, in the voice of this note or rest."""
+    part, index, key = place.part, place.index, place.event.key
+    for event in [e for e in place.bar.events if e.key == key and not e.is_rest]:
+        for note in event.notes:
+            here = edit.find(root, note.get("id") or "", edit.read_bar_safely)
+            slurs.make_way(here, whole=True)
+            edit._drop_ties(here, here.note)
+    measure = part.findall("measure")[index]
+    bar = edit.read_bar(measure)
+    length = edit.bar_length(part, index)
+    reach = max((e.end for e in bar.events), default=0)
+    if index == 0 and 0 < reach < length:  # a pickup stays as short as it is
+        length = reach
+    bar.events = [e for e in bar.events if e.key != key]
+    if bar.trailing:
+        bar.trailing = [g for g in bar.trailing if ((g.findtext("staff") or "1"), (g.findtext("voice") or "1")) != key]
+    rest = ET.Element("note", id=edit._new_id())
+    ET.SubElement(rest, "rest", measure="yes")
+    for tag, text in (("duration", str(length)), ("voice", key[1]), ("staff", key[0])):
+        ET.SubElement(rest, tag).text = text
+    bar.events.append(Event(0, length, *key, [rest]))
+    _finish(part, index, bar, key[0], {key[1]})
+    return rest.get("id") or ""
 
 
 def _join(event: Event, note: ET.Element) -> None:
@@ -681,6 +752,7 @@ _OPS = {
     "tuplet": tuplets.toggle,
     "stem": _op_stem,
     "tie-all": _op_tie_all,
+    "bar-rest": _op_bar_rest,
     "clef": _op_clef,
     "key": _op_key,
 }
