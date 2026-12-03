@@ -3,7 +3,7 @@ Reads every R1 page the way the app reads a scan: the ROG worker (homr on the GP
 annotations), then the app's mending of silent bars. Run with the app's Python; measure.py
 calls it.
 
-    ROG_AI_URL=http://rog-ai:8090 .venv/bin/python bench/r1/scan_pages.py <out dir>
+    ROG_AI_URL=http://rog-ai:8090 .venv/bin/python bench/r1/scan_pages.py <out dir> [<pages dir>]
 """
 
 import json
@@ -21,9 +21,10 @@ from app import rog_client, silent  # noqa: E402
 
 def main() -> None:
     out = Path(sys.argv[1])
+    pages = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / "pages"
     out.mkdir(parents=True, exist_ok=True)
     timings = {}
-    for page in sorted(p for p in (HERE / "pages").iterdir() if p.is_dir()):
+    for page in sorted(p for p in pages.iterdir() if p.is_dir()):
         image = next(page.glob("page.*"))
         with tempfile.TemporaryDirectory() as tmp:
             scan = Path(tmp) / f"{page.name}{image.suffix}"

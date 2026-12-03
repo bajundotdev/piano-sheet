@@ -16,3 +16,7 @@ work/*
 # R1 pages and R2 runs: the chorale encodings must stay private
 bench/r1/pages/
 bench/r1/runs/
+
+# H1 handwritten pages and their runs: Bajun's own drawings, kept private
+bench/h1/pages/
+bench/h1/runs/

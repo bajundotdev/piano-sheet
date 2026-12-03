@@ -34,7 +34,7 @@ Because of the chorales, `pages/` and R2's `runs/` are kept out of git (this rep
 
 ## Running it
 
-R2's measure: `../homr/.venv/bin/python bench/r1/measure.py run` scans every page through the ROG the way the app does (`scan_pages.py`) and writes `runs/<date>-homr-<version>/report.md`; `measure.py score <run>` scores an earlier run again.
+R2's measure: `../homr/.venv/bin/python bench/r1/measure.py run` scans every page through the ROG the way the app does (`scan_pages.py`) and writes `runs/<date>-homr-<version>/report.md`; `measure.py score <run>` scores an earlier run again. `--set h1 --reader handwritten` measures the handwritten pages in `bench/h1` with the handwriting reader instead (see `bench/h1/README.md`); runs go to `bench/<set>/runs/`.
 
 Run it with the Python of the homr fork, next to this repository at `../homr` (it has music21 10.5, Verovio 6.4, the degradations and the OMR-NED scoring). The samples are converted with this app's own `.venv`. MuseScore 4 must be in `/Applications`.
 
