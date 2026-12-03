@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 vi.mock("../core/dom", () => ({ el: { audio: { src: "" } } }));
 vi.mock("./audition", () => ({ audioCtx: () => null }));
 
-const { pairGains } = await import("./stems");
+const { pairGains, silentThroughWebAudio } = await import("./stems");
 const { state } = await import("../core/state");
 
 /** What each staff sounds at, from the gains of the pairs: the whole less the others for the first, its own for the rest. */
@@ -40,4 +40,10 @@ it("makes a staff quieter as FluidSynth does: (percent/100)²", () => {
 it("silences a staff at 0%", () => {
   state.levels = { 2: 0 };
   expect(heard(pairGains())[1]).toBe(0);
+});
+
+it("keeps Safari and iOS off Web Audio, where the element is heard only by itself", () => {
+  expect(silentThroughWebAudio("Apple Computer, Inc.")).toBe(true);
+  expect(silentThroughWebAudio("Google Inc.")).toBe(false); // Chrome, Edge
+  expect(silentThroughWebAudio("")).toBe(false); // Firefox
 });

@@ -14,8 +14,13 @@ const RAMP = 0.015;
 
 type Graph = { ctx: AudioContext; plain: GainNode; stems: GainNode; left: GainNode[]; right: GainNode[] };
 let graph: Graph | null = null;
+/**
+ * Safari, and every browser on iOS, which are Safari underneath: the <audio> element plays, its clock runs, but what it
+ * gives Web Audio is silent. There the element is never led through Web Audio and the server mixes, as before.
+ */
+export const silentThroughWebAudio = (vendor = globalThis.navigator?.vendor ?? ""): boolean => /^Apple/.test(vendor);
 /** This browser plays the channels of the file one by one; false sends the mixer back to the server. */
-let works = true;
+let works = !silentThroughWebAudio();
 let probing: Promise<boolean> | null = null;
 
 /** Whether this score's piano can be mixed here, from stems. */
@@ -94,6 +99,7 @@ export function applyMix(ramp = true): void {
  * browser turns out to give the channels of the file mixed down, `onUnplayable` is told once.
  */
 export function attach(onUnplayable: () => void): void {
+  if (!works) return; // the element plays by itself: once led through Web Audio, it can't be led back
   if (!graph) {
     try {
       graph = build();
@@ -139,8 +145,30 @@ function probeWav(): Blob {
   return new Blob([buf.buffer], { type: "audio/wav" });
 }
 
-/** Whether the channels of a file reach Web Audio one by one (Chrome, Firefox) or mixed down to two. */
-function channelsKeptApart(ctx: AudioContext): Promise<boolean> {
+/** Whether the engine runs, waiting a second for it. */
+function running(ctx: AudioContext): Promise<boolean> {
+  if (ctx.state === "running") return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const look = () => {
+      if (ctx.state !== "running") return;
+      clearTimeout(timer);
+      ctx.removeEventListener("statechange", look);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      ctx.removeEventListener("statechange", look);
+      resolve(ctx.state === "running");
+    }, 1000);
+    ctx.addEventListener("statechange", look);
+  });
+}
+
+/**
+ * Whether the channels of a file reach Web Audio one by one (Chrome, Firefox), mixed down to two, or not at all. Only
+ * the first is good: a tone that isn't heard where it should be sends the mixer back to the server.
+ */
+async function channelsKeptApart(ctx: AudioContext): Promise<boolean> {
+  if (!(await running(ctx))) return false;
   return new Promise((resolve) => {
     const url = URL.createObjectURL(probeWav());
     const a = new Audio(url);
@@ -184,17 +212,16 @@ function channelsKeptApart(ctx: AudioContext): Promise<boolean> {
         clearInterval(look);
         finish(heard > 0 && !mixed);
       });
-      // A browser that won't play it at all can't be judged: the stems stay
       a.play().catch(() => {
         clearInterval(look);
-        finish(true);
+        finish(false);
       });
       setTimeout(() => {
         clearInterval(look);
-        finish(heard > 0 ? !mixed : true);
+        finish(heard > 0 && !mixed);
       }, 2000);
     } catch {
-      finish(true);
+      finish(false);
     }
   });
 }
