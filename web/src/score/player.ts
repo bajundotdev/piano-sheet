@@ -10,12 +10,13 @@ import { initLoop, isLooping, loopJump } from "./loop";
 import { noteName } from "../core/music";
 import { moving, playhead } from "../core/playhead";
 import { colourVar, labelFor, mixParams, shownStaff, state } from "../core/state";
-import { setTarget } from "./tuner";
 import { noteMarkup, noteWords } from "../core/notesign";
 import { applyMix, attach, playingStems, stemsPlayable } from "./stems";
 
 const TEMPO_STEPS = [50, 60, 70, 75, 80, 85, 90, 95, 100, 105, 110, 120, 135, 150, 175];
 let rate = 100;
+/** How fast the score is played: 1 as written. */
+export const speed = (): number => rate / 100;
 let scrubbing = false;
 let rafId = 0;
 
@@ -335,9 +336,6 @@ export function showNowPlaying(): void {
     .filter((x) => x.pitch >= 0)
     .sort((a, b) => a.staff - b.staff || b.pitch - a.pitch);
   el.now.replaceChildren(...items.slice(0, 8).map((x) => h("span", {}, labelFor(x.staff, true) + noteName(x.pitch))));
-  const want = el.tunerStaff.value;
-  const pool = want === "auto" ? items : items.filter((x) => String(x.staff) === want);
-  if (pool.length) setTarget(pool.reduce((a, b) => (a.pitch > b.pitch ? a : b)).pitch);
 }
 
 // ---------- current bar ----------

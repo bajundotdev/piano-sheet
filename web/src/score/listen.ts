@@ -1,9 +1,17 @@
-// The microphone, listened to for the notes a game waits for. The sound stays in this page: nothing is recorded or sent.
+// The microphone, listened to for the notes a game waits for: a piano's, or a voice's. The sound stays in this page:
+// nothing is recorded or sent.
 
 import { audioCtx } from "./audition";
 import { Detector, FRAME, type Detection } from "./detector";
+import { VOICE_FRAME, VoiceEar, detectPitch } from "./voice";
 
 const EVERY_MS = 25;
+const VOICE_EVERY_MS = 40;
+
+export interface Heard extends Detection {
+  /** What a voice sings, as a MIDI number with cents; null when nothing is sung or a piano is heard. */
+  pitch: number | null;
+}
 
 export interface Listener {
   stop: () => void;
@@ -20,28 +28,48 @@ export function reason(e: unknown): string {
   return "The microphone couldn't be opened. Play on the on-screen keys.";
 }
 
-/** Asks for the microphone; the browser shows its own question. */
-export async function listen(expected: () => readonly number[], hear: (d: Detection) => void, ended: () => void): Promise<Listener> {
+/**
+ * Asks for the microphone (the browser shows its own question) and listens for a piano or a voice. `expected` are the
+ * notes to strike now, `holding` those struck that have to go on sounding.
+ */
+export async function listen(
+  what: "piano" | "voice",
+  expected: () => readonly number[],
+  holding: () => readonly number[],
+  hear: (d: Heard) => void,
+  ended: () => void,
+): Promise<Listener> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("no microphone here");
   const stream = await navigator.mediaDevices.getUserMedia({
-    // Made for speech: they would take a piano for noise
+    // Made for speech: they would take a piano for noise, and change a voice's loudness as it holds a note
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   });
   const ac = audioCtx();
   if (ac.state === "suspended") await ac.resume().catch(() => undefined);
   const source = ac.createMediaStreamSource(stream);
   const analyser = ac.createAnalyser();
-  analyser.fftSize = FRAME;
+  const size = what === "piano" ? FRAME : VOICE_FRAME;
+  analyser.fftSize = size;
   source.connect(analyser);
-  const detector = new Detector(ac.sampleRate);
-  const samples = new Float32Array(FRAME);
+  const samples = new Float32Array(size);
+  const piano = what === "piano" ? new Detector(ac.sampleRate) : null;
+  const voice = what === "voice" ? new VoiceEar() : null;
   let deafUntil = 0;
   const timer = setInterval(() => {
     const now = performance.now();
-    if (now < deafUntil) return;
+    if (now < deafUntil) {
+      // Whatever has to sound is taken to: the page plays it
+      hear({ right: [], wrong: null, level: 0, sounding: [...holding()], pitch: null });
+      return;
+    }
     analyser.getFloatTimeDomainData(samples);
-    hear(detector.hear(samples, expected(), now));
-  }, EVERY_MS);
+    if (piano) hear({ ...piano.hear(samples, expected(), now, holding()), pitch: null });
+    else if (voice) {
+      let rms = 0;
+      for (const x of samples) rms += x * x;
+      hear(voice.hear(detectPitch(samples, ac.sampleRate), Math.min(1, Math.sqrt(rms / size) * 6), expected(), holding(), now));
+    }
+  }, what === "piano" ? EVERY_MS : VOICE_EVERY_MS);
   let stopped = false;
   const stop = () => {
     if (stopped) return;
@@ -62,7 +90,8 @@ export async function listen(expected: () => readonly number[], hear: (d: Detect
     stop,
     deafen: (ms) => {
       deafUntil = performance.now() + ms;
-      detector.reset();
+      piano?.reset();
+      voice?.reset();
     },
   };
 }

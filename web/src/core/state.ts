@@ -13,6 +13,8 @@ export const state = {
   noteStaff: {} as Record<string, number>,
   /** Notes that a tie holds on, which aren't struck. */
   held: new Set<string>(),
+  /** Each note that is held into another one, by a tie or by a slur over the same pitch, to that note. */
+  joins: {} as Record<string, string>,
   graces: new Set<string>(),
   staves: [] as Staff[],
   onTime: new Map<string, number>(),

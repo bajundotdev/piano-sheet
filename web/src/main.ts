@@ -14,14 +14,13 @@ import { audioCtx, initAudio } from "./score/audition";
 import { barsRedrawn, initBars } from "./score/bars";
 import { showChecks } from "./score/check";
 import { editBar, editPitch, editRedrawn, initEdit } from "./score/edit";
-import { gameGoTo, gameKey, gameRedrawn, initGame, isPlaying } from "./score/game";
+import { gameGoTo, gameKey, gameKeyUp, gameRedrawn, initGame, isPlaying } from "./score/game";
 import { buildKeyboard, drawFalling, invalidatePalette } from "./score/keyboard";
 import { initKeySize } from "./score/keysize";
 import { setLayout } from "./score/layouts";
 import { initPlayer, pause, seekBy, seekTo, setAudio, showMeasure, togglePlay } from "./score/player";
 import { initPrinted } from "./score/printed";
 import { debounce, dimMutedStaves, drawn, hear, initParts, loadInfo, loadScore, render, setExpressive, setTranspose, setZoom } from "./score/score";
-import { stopMic, toggleMic } from "./score/tuner";
 import { postJson } from "./services/api";
 import { checkWorker, describeWorker, loadHealth, status } from "./services/health";
 import { refreshLibrary, renamed } from "./services/library";
@@ -52,7 +51,6 @@ async function showRoute(): Promise<void> {
   if (r.screen !== "score") {
     pause();
     mode.set("view");
-    stopMic();
     document.title = r.screen === "projects" ? "Projects · Piano Sheet" : "Piano Sheet";
     return;
   }
@@ -103,13 +101,11 @@ function initControls(): void {
   el.zoom.addEventListener("input", () => setZoom(Number(el.zoom.value)));
   el.zoomIn.addEventListener("click", () => setZoom(state.zoom + 6));
   el.zoomOut.addEventListener("click", () => setZoom(state.zoom - 6));
-  el.mic.addEventListener("click", () => void toggleMic());
   el.band.addEventListener("change", () => showMeasure(state.currentMeasure));
   el.expressive.checked = state.expressive;
   el.expressive.setAttribute("aria-checked", String(state.expressive));
   el.expressive.addEventListener("change", () => setExpressive(el.expressive.checked));
   el.play.addEventListener("click", () => audioCtx(), { capture: true });
-  addEventListener("pagehide", stopMic);
 }
 
 function initAbcEditor(): void {
@@ -184,10 +180,14 @@ initAudio();
 initMenus();
 initTheme();
 initCommands();
-buildKeyboard((p) => {
-  hear([{ pitch: p }], 0.8);
-  if (!gameKey(p)) editPitch(p);
-});
+buildKeyboard(
+  (p) => {
+    const seconds = gameKey(p);
+    hear([{ pitch: p }], seconds ?? 0.8);
+    if (seconds === null) editPitch(p);
+  },
+  gameKeyUp,
+);
 initScoreShell();
 initKeySize();
 initPlayer();

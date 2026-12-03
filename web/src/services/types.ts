@@ -93,6 +93,8 @@ export interface Rendered {
   noteStaff: Record<string, number>;
   /** Notes that a tie holds on. */
   held?: string[];
+  /** Notes held into the next one, by a tie or by a slur over the same pitch. */
+  joins?: Record<string, string>;
   /** Grace notes. */
   graces?: string[];
   durationMs: number;

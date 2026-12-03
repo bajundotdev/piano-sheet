@@ -15,13 +15,12 @@ import { event } from "../core/signal";
 import { status } from "../services/health";
 import { markOpened } from "../services/library";
 import { CLEF_NAMES, keyAfterTranspose, keyChoices, noteName, parseKey } from "../core/music";
-import { pause, pianoSourceText, seekTo, setAudio, showMeasure, showNowPlaying, showTempo, tick, usePiano } from "./player";
+import { pause, pianoSourceText, seekTo, setAudio, showMeasure, showTempo, tick, usePiano } from "./player";
 import {
   assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, levelOf, mixParams, shownStaff, state, switchedOn,
 } from "../core/state";
 import { current, layout } from "./layouts";
 import { playingStems } from "./stems";
-import { setTarget } from "./tuner";
 import type { Rendered, ScoreInfo, ScoreMeta, TimemapEntry } from "../services/types";
 
 const debounce = <A extends unknown[]>(fn: (...a: A) => void, ms: number) => {
@@ -326,6 +325,7 @@ function indexScore(r: Rendered): void {
   state.noteStaff = r.noteStaff;
   state.staves = r.staves;
   state.held = new Set(r.held ?? []);
+  state.joins = r.joins ?? {};
   state.graces = new Set(r.graces ?? []);
   state.onTime = new Map();
   state.offTime = new Map();
@@ -385,10 +385,6 @@ function indexScore(r: Rendered): void {
 
 function buildParts(): void {
   const staves = state.staves;
-  el.tunerStaff.replaceChildren(
-    new Option("Highest sounding note", "auto"),
-    ...staves.map((s) => new Option(labelFor(s.n), String(s.n))),
-  );
   const many = staves.length >= 1;
   el.partsTools.hidden = !many;
   el.partsEmpty.hidden = many;
@@ -424,7 +420,6 @@ function buildParts(): void {
       });
       const solo = toggle("S", "Solo", () => {
         state.solo = state.solo === s.n ? null : s.n;
-        if (state.solo != null) el.tunerStaff.value = String(s.n);
         mixChanged();
       });
       const volume = h("input", { type: "range", min: "0", max: "100", step: "5", class: "min-w-0 flex-1 accent-accent" });
@@ -592,7 +587,6 @@ export function initParts(): void {
     }
     void render({ reloadAudio: false });
   });
-  el.tunerStaff.addEventListener("change", showNowPlaying);
   el.score.addEventListener("click", onScoreClick);
 
   const resizeRender = debounce(() => {
@@ -695,7 +689,7 @@ function onScoreClick(e: MouseEvent): void {
 
 let flash: ReturnType<typeof setTimeout> | undefined;
 
-/** Sound notes (from the sheet or the keys), light their keys while paused, and set the tuner target. */
+/** Sound notes (from the sheet or the keys), and light their keys while paused. */
 export function hear(entries: { pitch: number; staff?: number }[], seconds = 0.9): void {
   if (!entries.length) return;
   // Until the app has answered it isn't known, so it is tried
@@ -714,7 +708,6 @@ export function hear(entries: { pitch: number; staff?: number }[], seconds = 0.9
     flash = setTimeout(() => el.audio.paused && paintKeys(activeKeyList()), seconds * 1000);
     el.now.replaceChildren(...entries.map((x) => h("span", {}, (x.staff ? labelFor(x.staff, true) : "") + noteName(x.pitch))));
   }
-  setTarget(entries.reduce((a, b) => (a.pitch > b.pitch ? a : b)).pitch);
 }
 
 // ---------- exports ----------

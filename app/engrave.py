@@ -11,7 +11,7 @@ import mido
 import verovio
 
 from . import expressive as expressive_mod
-from . import gracetime, staffnames
+from . import gracetime, holds, staffnames
 from .config import NOTATION_EXT
 
 
@@ -275,6 +275,7 @@ def engrave(
         "staves": staves,
         "noteStaff": note_staff,
         "held": _held_on(mei),
+        "joins": holds.joins(mei, pitches),
         "graces": _grace_notes(mei),
         "durationMs": duration_ms,
     }

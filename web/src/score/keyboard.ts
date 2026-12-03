@@ -28,7 +28,7 @@ export function setSwipe(on: boolean): void {
   el.keys.classList.toggle("swipe", on);
 }
 
-export function buildKeyboard(onPress: (pitch: number) => void): void {
+export function buildKeyboard(onPress: (pitch: number) => void, onRelease: (pitch: number) => void = () => {}): void {
   const frag = document.createDocumentFragment();
   for (let p = LOW; p <= HIGH; p++) {
     const { x, w } = keySpan(p);
@@ -64,6 +64,8 @@ export function buildKeyboard(onPress: (pitch: number) => void): void {
   const hitAt = (id: number, target: Element | null) => {
     const p = Number(target?.closest<HTMLElement>("[data-p]")?.dataset.p);
     if (p && p !== held.get(id)) {
+      const was = held.get(id);
+      if (was) onRelease(was); // slid to another key
       held.set(id, p);
       onPress(p);
       if (held.size > 1 && el.audio.paused) paintKeys([...held.values()].filter(Boolean).map((pitch) => ({ pitch })));
@@ -87,12 +89,15 @@ export function buildKeyboard(onPress: (pitch: number) => void): void {
   });
   const release = (e: PointerEvent) => {
     settle(e.pointerId, e.type === "pointerup");
+    const p = held.get(e.pointerId);
     held.delete(e.pointerId);
+    if (p && ![...held.values()].includes(p)) onRelease(p);
   };
   addEventListener("pointerup", release);
   addEventListener("pointercancel", release);
   addEventListener("blur", () => {
     for (const id of [...waiting.keys()]) settle(id, false);
+    for (const p of new Set(held.values())) if (p) onRelease(p);
     held.clear();
   });
   el.keys.addEventListener("contextmenu", (e) => e.preventDefault()); // a long press is a held note
@@ -137,6 +142,16 @@ export function markKey(pitch: number, mark: "next" | "hit" | "miss", on: boolea
   if (colour) k.style.setProperty("--next", colour);
 }
 
+/** A key held for a note that has to sound: it fills from the bottom as the note sounds; null takes it off. */
+export function holdKey(pitch: number, part: number | null, colour?: string): void {
+  const k = keyEls.get(pitch);
+  if (!k) return;
+  k.classList.toggle("hold", part !== null);
+  if (part === null) k.style.removeProperty("--hold");
+  else k.style.setProperty("--hold", part.toFixed(3));
+  if (colour) k.style.setProperty("--next", colour);
+}
+
 export const activeKeyList = (): { pitch: number; colour?: string }[] =>
   [...state.active]
     .map((id) => ({ pitch: state.pitches[id] ?? -1, colour: colourVar(state.noteStaff[id] ?? 1) }))
@@ -146,6 +161,12 @@ export const activeKeyList = (): { pitch: number; colour?: string }[] =>
 
 const LOOKAHEAD_MS = 3000;
 let fallingOn = true;
+/** Notes held in a game, by pitch, with how far they have sounded. */
+let holding = new Map<number, number>();
+
+export function setHolding(to: Map<number, number>): void {
+  holding = to;
+}
 let palette: Record<string, string> | null = null;
 
 export function invalidatePalette(): void {
@@ -162,7 +183,7 @@ function cssVar(name: string): string {
   if (!palette) {
     const style = getComputedStyle(document.documentElement);
     palette = {};
-    for (const k of ["--color-line", "--color-p1", "--color-p2", "--color-p3", "--color-p4", "--color-pp"]) {
+    for (const k of ["--color-line", "--color-ok", "--color-p1", "--color-p2", "--color-p3", "--color-p4", "--color-pp"]) {
       palette[k] = style.getPropertyValue(k).trim() || "#7c5cd6";
     }
   }
@@ -212,6 +233,17 @@ export function drawFalling(nowMs: number, audible: (staff: number) => boolean =
     ctx.beginPath();
     ctx.roundRect(bx, top, bw, bottom - top, Math.min(4, bw / 2));
     ctx.fill();
+    // A note held in a game: what is still to sound is outlined, and a glow at the keys grows as it sounds
+    const part = n.on <= nowMs ? holding.get(n.pitch) : undefined;
+    if (part !== undefined) {
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = cssVar("--color-ok");
+      ctx.stroke();
+      const glow = Math.max(3, Math.min(24, 4 + part * 20));
+      ctx.fillStyle = cssVar("--color-ok");
+      ctx.fillRect(bx - 1, H - glow, bw + 2, glow);
+    }
   }
   ctx.globalAlpha = 1;
 }

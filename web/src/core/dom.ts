@@ -102,14 +102,6 @@ export const el = {
   zoom: byId<HTMLInputElement>("zoom"),
   zoomVal: byId<HTMLOutputElement>("zoom-val"),
 
-  tunerStaff: byId<HTMLSelectElement>("tuner-staff"),
-  tuner: byId<HTMLDivElement>("tuner"),
-  tunerTarget: byId<HTMLParagraphElement>("tuner-target"),
-  tunerTargetHz: byId<HTMLParagraphElement>("tuner-target-hz"),
-  tunerYou: byId<HTMLParagraphElement>("tuner-you"),
-  tunerCents: byId<HTMLParagraphElement>("tuner-cents"),
-  tunerNeedle: byId<HTMLSpanElement>("tuner-needle"),
-  mic: byId<HTMLButtonElement>("mic"),
 
   sourceLabel: byId<HTMLParagraphElement>("source-label"),
   expressive: byId<HTMLInputElement>("expressive"),

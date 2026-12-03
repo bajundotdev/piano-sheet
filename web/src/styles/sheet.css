@@ -112,26 +112,61 @@ body[data-only] .viewbar { opacity: .55; transition: opacity .15s; &:hover, &:fo
 .game-space { flex: 1; }
 .game-head { display: flex; align-items: center; gap: .75rem; & strong { font-size: 1rem; } }
 .game-label { font-size: .8125rem; font-weight: 600; color: var(--color-ink-soft); }
-.game-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .6rem; max-width: 44rem; }
-.game-way { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: .8rem; padding: .7rem .9rem; border-radius: .9rem; border: 1px solid var(--color-line); background: var(--color-canvas); text-align: left; min-height: 3.5rem;
+.game-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .5rem; max-width: 52rem; }
+.game-input { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: .7rem; padding: .6rem .8rem; border-radius: .9rem; border: 1px solid var(--color-line); background: var(--color-canvas); text-align: left; min-height: 3.25rem;
   &:hover { border-color: var(--color-accent); }
-  & > .icon { grid-row: span 2; width: 1.6rem; height: 1.6rem; color: var(--color-accent-strong); }
+  &[aria-checked="true"] { border-color: var(--color-accent); background: var(--color-accent-soft); box-shadow: inset 0 0 0 1px var(--color-accent); }
+  & > .icon { grid-row: span 2; width: 1.5rem; height: 1.5rem; color: var(--color-accent-strong); }
   & b { font-weight: 600; align-self: end; } & small { font-size: .8125rem; color: var(--color-ink-soft); align-self: start; }
+}
+/* While playing: the same choice, as a row of small buttons */
+.game-inputs.compact { display: inline-flex; gap: 0; border: 1px solid var(--color-line); border-radius: .7rem; overflow: hidden;
+  & .game-input { display: inline-flex; gap: .35rem; min-height: 2.25rem; padding: .3rem .6rem; border: 0; border-radius: 0; font-size: .8125rem; }
+  & .game-input + .game-input { border-left: 1px solid var(--color-line); }
+  & .game-input > .icon { width: 1rem; height: 1rem; }
+  & .game-input b { font-weight: 500; }
 }
 .game-staves .chip .icon { width: .9rem; height: .9rem; margin-right: .3rem; }
 .game-controls { gap: .4rem; & .btn[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent-soft); color: var(--color-accent-strong); } }
 .game-problem { color: var(--color-danger); font-weight: 600; }
 .game-level { display: inline-flex; align-items: center; gap: .35rem; color: var(--color-ink-soft); & > span { width: 4rem; height: 6px; border-radius: 6px; overflow: hidden; background: var(--color-raised); } & i { display: block; width: 0; height: 100%; background: var(--color-ok); transition: width .06s linear; } }
+.game-meters { flex-wrap: nowrap; & .game-bar { flex: 1; } }
+.game-hold-bar { display: inline-flex; align-items: center; gap: .45rem; flex: 0 1 14rem; font-size: .8125rem; font-weight: 600; color: var(--color-ok);
+  &[hidden] { display: none; }
+  & .game-hold-track { flex: 1; height: 8px; border-radius: 8px; overflow: hidden; background: var(--color-raised); }
+  & i { display: block; width: 0; height: 100%; background: var(--color-ok); }
+}
+.game-sung { display: inline-flex; align-items: center; gap: .45rem; color: var(--color-ink-soft);
+  & b { min-width: 4.6rem; font-variant-numeric: tabular-nums; color: var(--color-ink); }
+  & .meter { width: 5rem; }
+}
+.meter { position: relative; height: 8px; border-radius: 999px; background: linear-gradient(90deg, var(--color-danger), var(--color-warm) 35%, var(--color-ok) 50%, var(--color-warm) 65%, var(--color-danger)); opacity: .35; }
+.live .meter { opacity: 1; }
+.meter-needle { position: absolute; top: -4px; left: 50%; width: 3px; height: 16px; margin-left: -1.5px; border-radius: 2px; background: var(--color-ink); transition: left .08s linear; }
+.in-tune .meter-needle { background: var(--color-ok); }
 .game-bar { height: 6px; border-radius: 6px; overflow: hidden; background: var(--color-raised); & i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--color-accent); transition: width .2s; } }
 .game.shake { animation: shake .3s; }
 @keyframes shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
 .page .game-done, .page .game-done * { fill: var(--color-ok) !important; stroke: var(--color-ok); }
 .page .game-next, .page .game-next * { fill: var(--part, var(--color-accent)) !important; stroke: var(--part, var(--color-accent)); }
 .page .game-next { animation: wait 1.1s ease-in-out infinite; }
+/* A held note turns from its part's colour to green as it sounds */
+.page .game-hold, .page .game-hold * {
+  fill: color-mix(in srgb, var(--color-ok) calc(var(--hold, 0) * 100%), var(--part, var(--color-accent))) !important;
+  stroke: color-mix(in srgb, var(--color-ok) calc(var(--hold, 0) * 100%), var(--part, var(--color-accent)));
+}
+.page .game-hold { filter: drop-shadow(0 0 calc(1px + var(--hold, 0) * 3px) var(--color-ok)); }
 @keyframes wait { 50% { opacity: .45; } }
 @container workspace (max-width: 44rem) {
   .game { padding-block: .45rem; gap: .35rem; }
   .game-controls .game-space { display: none; }
   .game-row { gap: .35rem .7rem; }
   .game-notes { min-width: 100%; font-size: 1rem; }
+  .game-inputs:not(.compact) { grid-template-columns: repeat(3, 1fr); gap: .4rem;
+    & .game-input { grid-template-columns: 1fr; justify-items: center; text-align: center; row-gap: .2rem; padding: .5rem .3rem; }
+    & .game-input > .icon { grid-row: auto; }
+    & small { display: none; }
+  }
+  .game-inputs.compact { order: 9; width: 100%; & .game-input { flex: 1; justify-content: center; } }
+  .game-hold-bar { flex-basis: 9rem; }
 }

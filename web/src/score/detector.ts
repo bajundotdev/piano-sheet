@@ -80,12 +80,31 @@ export interface Detection {
   wrong: number | null;
   /** How loud it is, 0 to 1. */
   level: number;
+  /** Of the notes asked about, those that still ring: not damped, and not faded into the noise. */
+  sounding: number[];
+}
+
+/** A damper takes a string this far down within this long; a held note fades much more slowly. */
+const DAMPED = 0.25;
+const DAMP_MS = 250;
+/** Under this much over the noise, a few looks in a row, a note has faded away. */
+const FADED = 2.5;
+const FADED_LOOKS = 3;
+
+interface Ring {
+  at: number;
+  least: number;
+  most: number;
+  /** How loud it was lately, while held. */
+  recent: { time: number; base: number }[];
+  quiet: number;
+  gone: boolean;
 }
 
 export class Detector {
   private past: Record<Span, Look[]> = { long: [], short: [] };
   /** When each note was struck last, and how soft it has become since. */
-  private rings = new Map<number, { at: number; least: number; most: number }>();
+  private rings = new Map<number, Ring>();
   private agreed = new Map<number, number>();
   private quietUntil = 0;
   private suspect: { pitch: number; count: number } | null = null;
@@ -103,19 +122,22 @@ export class Detector {
     this.quietUntil = 0;
   }
 
-  /** Looks at the latest samples. `time` is in ms. */
-  hear(samples: Float32Array, expected: readonly number[], time: number): Detection {
+  /** Looks at the latest samples. `time` is in ms. `holding` are struck notes that are to go on sounding. */
+  hear(samples: Float32Array, expected: readonly number[], time: number, holding: readonly number[] = []): Detection {
     let rms = 0;
     for (let i = samples.length - 2048; i < samples.length; i++) rms += samples[i]! ** 2;
     rms = Math.sqrt(rms / 2048);
-    const result: Detection = { right: [], wrong: null, level: Math.min(1, rms * 6) };
+    const result: Detection = { right: [], wrong: null, level: Math.min(1, rms * 6), sounding: [] };
     for (const span of ["long", "short"] as const) {
       const mags = TRANSFORMS[span](samples);
       const past = this.past[span];
       past.push({ time, mags, noise: this.noiseOf(mags, span) });
       while (past.length > 1 && past[1]!.time <= time - BEFORE_MS[span]) past.shift();
     }
-    if (time - this.past.long[0]!.time < BEFORE_MS.long * 0.6) return result;
+    if (time - this.past.long[0]!.time < BEFORE_MS.long * 0.6) {
+      result.sounding = [...holding];
+      return result;
+    }
 
     const sounding = [...this.rings].filter(([, r]) => time - r.at < 900).map(([p]) => p);
     const known = [...expected, ...sounding];
@@ -126,14 +148,16 @@ export class Detector {
     }
     for (const p of [...this.agreed.keys()]) if (!expected.includes(p)) this.agreed.delete(p);
     for (const p of result.right) {
-      this.rings.set(p, { at: time, least: Infinity, most: this.base(p) });
+      this.rings.set(p, { at: time, least: Infinity, most: this.base(p), recent: [], quiet: 0, gone: false });
       this.agreed.delete(p);
     }
     if (result.right.length) {
       this.suspect = null;
       this.quietUntil = time + 420;
     } else if (time > this.quietUntil && rms > 0.004) result.wrong = this.other(known, expected, time);
-    this.followRings(time);
+    this.followRings(time, holding);
+    // A note struck where the microphone didn't hear it (on the keys on screen) is taken to sound
+    result.sounding = holding.filter((p) => !this.rings.get(p)?.gone);
     return result;
   }
 
@@ -265,14 +289,26 @@ export class Detector {
     return sum;
   }
 
-  private followRings(time: number): void {
+  private followRings(time: number, holding: readonly number[]): void {
     for (const [p, r] of this.rings) {
-      if (time - r.at > 4000) this.rings.delete(p);
-      else {
-        const base = this.base(p);
-        if (time - r.at > STROKE_MS[spanOf(p)] - 40) r.least = Math.min(r.least, base);
-        else r.most = Math.max(r.most, base);
+      if (time - r.at > 4000 && (r.gone || !holding.includes(p))) {
+        this.rings.delete(p);
+        continue;
       }
+      const base = this.base(p);
+      if (time - r.at <= STROKE_MS[spanOf(p)] - 40) {
+        r.most = Math.max(r.most, base);
+        continue;
+      }
+      r.least = Math.min(r.least, base);
+      if (r.gone) continue;
+      // Damped: much softer than a moment ago. Faded: lost in the noise.
+      r.recent.push({ time, base });
+      while (r.recent.length > 1 && r.recent[0]!.time < time - DAMP_MS) r.recent.shift();
+      const lately = Math.max(...r.recent.map((x) => x.base));
+      r.quiet = base < FADED * this.now(spanOf(p)).noise ? r.quiet + 1 : 0;
+      if (r.recent.length > 2 && base < DAMPED * lately) r.gone = true;
+      if (r.quiet >= FADED_LOOKS) r.gone = true;
     }
   }
 

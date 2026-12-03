@@ -62,6 +62,7 @@
       <symbol id="i-wide" viewBox="0 0 24 24"><path d="M4 8h16M4 12h16M17 9l3 3-3 3M4 16h9"/></symbol>
       <symbol id="i-tall" viewBox="0 0 24 24"><path d="M8 4v13M12 4v16M9 17l3 3 3-3M16 4v13"/></symbol>
       <symbol id="i-game" viewBox="0 0 24 24"><path d="M7.5 8h9a5 5 0 0 1 4.9 6l-.6 2.8a2.3 2.3 0 0 1-4.100.9L15 15.5H9l-1.700 2.200a2.3 2.3 0 0 1-4.100-.9L2.600 14a5 5 0 0 1 4.9-6zM8 10.5v3M6.5 12h3M15.5 11h.1M17.5 13h.1"/></symbol>
+      <symbol id="i-voice" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2.5 20.5c.8-3.400 3.300-5.500 6.500-5.500s5.700 2.100 6.500 5.500M17 5.500a4 4 0 0 1 0 5M19.800 3a7.500 7.500 0 0 1 0 10"/></symbol>
       <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
       <symbol id="i-only" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
       <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6.5 10 12l8 5.5zM6.5 6v12"/></symbol>
@@ -132,7 +133,7 @@
           <div id="edit-history" class="flex items-center" data-admin hidden></div>
           <button type="button" class="tool-btn" popovertarget="menu-export" id="export-btn" aria-expanded="false" title="Download" data-admin disabled><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span class="tool-text">Download</span></button>
           <button type="button" class="tool-btn" popovertarget="menu-view" aria-expanded="false" title="Settings"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg><span class="tool-text">Settings</span></button>
-          <button type="button" class="tool-btn" id="sidebar-btn" aria-controls="sidebar" aria-pressed="true" title="Parts, practice and audio (\)"><svg class="icon" aria-hidden="true"><use href="#i-inspector"/></svg><span class="tool-text">Parts</span></button>
+          <button type="button" class="tool-btn" id="sidebar-btn" aria-controls="sidebar" aria-pressed="true" title="Parts and audio (\)"><svg class="icon" aria-hidden="true"><use href="#i-inspector"/></svg><span class="tool-text">Parts</span></button>
         </div>
       </header>
 
@@ -272,7 +273,6 @@
           <div class="inspector-head">
             <div role="tablist" aria-label="Panels" class="tabs" id="tabs">
               <button type="button" role="tab" class="tab" data-tab="parts" id="tab-parts" aria-controls="panel-parts" aria-selected="true">Parts</button>
-              <button type="button" role="tab" class="tab" data-tab="practice" id="tab-practice" aria-controls="panel-practice" aria-selected="false" tabindex="-1">Practice</button>
               <button type="button" role="tab" class="tab" data-tab="audio" id="tab-audio" aria-controls="panel-audio" aria-selected="false" tabindex="-1">Audio</button>
               <button type="button" role="tab" class="tab" data-tab="abc" id="tab-abc" aria-controls="panel-abc" aria-selected="false" tabindex="-1" hidden>ABC</button>
             </div>
@@ -309,23 +309,6 @@
                 </label>
                 <p class="text-xs leading-relaxed text-ink-soft"><span data-admin>Click a staff's name to rename it.</span> Click the dot of a staff to choose its colour. The sliders set how loud each staff plays; muting leaves it out. The piano re-renders with either. Click a note to hear it; Shift-click to hear every part at that beat.</p>
               </div>
-            </section>
-
-            <!-- Practice -->
-            <section role="tabpanel" id="panel-practice" aria-labelledby="tab-practice" data-panel="practice" class="space-y-4" hidden>
-              <label class="block space-y-1.5">
-                <span class="field-label">Sing against</span>
-                <select id="tuner-staff" class="select"><option value="auto">Highest sounding note</option></select>
-              </label>
-              <div id="tuner" class="card space-y-4">
-                <div class="grid grid-cols-2 gap-3">
-                  <div><p class="field-label">Target</p><p id="tuner-target" class="text-3xl font-semibold tabular-nums">–</p><p id="tuner-target-hz" class="text-xs text-ink-soft"></p></div>
-                  <div><p class="field-label">You</p><p id="tuner-you" class="text-3xl font-semibold tabular-nums">–</p><p id="tuner-cents" class="text-xs text-ink-soft"></p></div>
-                </div>
-                <div class="meter" aria-hidden="true"><span class="meter-needle" id="tuner-needle"></span></div>
-                <div class="flex justify-between text-[11px] text-ink-soft"><span>Flat</span><span>In tune</span><span>Sharp</span></div>
-              </div>
-              <button type="button" id="mic" class="btn btn-primary w-full" aria-pressed="false">Start microphone</button>
             </section>
 
             <!-- Audio -->

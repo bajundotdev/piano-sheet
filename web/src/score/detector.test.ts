@@ -8,9 +8,9 @@ let seed = 7;
 const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 
 /** Something like a piano: partials that fade, the higher the sooner. */
-function piano(notes: [at: number, pitch: number][], seconds: number, noise = 0.0005): Float32Array {
+function piano(notes: [at: number, pitch: number, damped?: number][], seconds: number, noise = 0.0005): Float32Array {
   const out = new Float32Array(Math.round(seconds * RATE));
-  for (const [at, p] of notes) {
+  for (const [at, p, damped = Infinity] of notes) {
     const start = Math.round(at * RATE);
     for (let n = 1; n <= 10; n++) {
       const f = n * hz(p) * Math.sqrt(1 + 0.00035 * n * n);
@@ -18,7 +18,7 @@ function piano(notes: [at: number, pitch: number][], seconds: number, noise = 0.
       const phase = random() * 6.28;
       for (let i = start; i < out.length; i++) {
         const t = (i - start) / RATE;
-        out[i]! += (0.12 / n ** 1.2) * Math.min(1, t / 0.004) * Math.exp(-t * (1.2 + 0.5 * n)) * Math.sin(2 * Math.PI * f * t + phase);
+        out[i]! += (0.12 / n ** 1.2) * Math.min(1, t / 0.004) * Math.exp(-t * (1.2 + 0.5 * n)) * Math.sin(2 * Math.PI * f * t + phase) * (t > damped - at ? Math.exp(-(t - (damped - at)) * 45) : 1);
       }
     }
   }
@@ -64,4 +64,29 @@ describe("hearing a piano", () => {
   });
   it("says which wrong note it was", () => expect(listen(piano([[0.5, 66]], 1.5), [[60]]).wrong).toEqual([66]));
   it("hears nothing in silence", () => expect(listen(piano([], 2), [[60], [62]])).toEqual({ heard: [], wrong: [] }));
+});
+
+/** When a struck note was last heard to sound, asked about from when it is struck. */
+function rings(sound: Float32Array, p: number): number {
+  const d = new Detector(RATE);
+  const buf = new Float32Array(FRAME);
+  let struck = false;
+  let last = -1;
+  for (let t = 0; t * RATE < sound.length; t += 0.025) {
+    const end = Math.round(t * RATE);
+    for (let i = 0; i < FRAME; i++) buf[i] = sound[end - FRAME + i] ?? 0;
+    const r = d.hear(buf, struck ? [] : [p], t * 1000, struck ? [p] : []);
+    if (r.right.includes(p)) struck = true;
+    else if (struck && r.sounding.includes(p)) last = t;
+  }
+  return last;
+}
+
+describe("hearing a note held", () => {
+  it.each([48, 60, 72])("hears key %i ring on while it is held", (p) => expect(rings(piano([[0.5, p]], 3.5), p)).toBeGreaterThan(3.3));
+  it.each([48, 60, 72])("hears key %i stop when it is let go", (p) => {
+    const last = rings(piano([[0.5, p, 1.6]], 3), p);
+    expect(last).toBeGreaterThan(1.4);
+    expect(last).toBeLessThan(1.95);
+  });
 });
