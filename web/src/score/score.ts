@@ -20,6 +20,7 @@ import {
   assignColours, audibleStaff, colourVar, isPianoLabel, labelFor, levelOf, mixParams, shownStaff, state, switchedOn,
 } from "../core/state";
 import { current, layout } from "./layouts";
+import { playingStems } from "./stems";
 import { setTarget } from "./tuner";
 import type { Rendered, ScoreInfo, ScoreMeta, TimemapEntry } from "../services/types";
 
@@ -436,8 +437,11 @@ function buildParts(): void {
         else delete state.levels[s.n];
         syncPartButtons();
       };
-      volume.addEventListener("input", () => setVolume(Number(volume.value)));
-      volume.addEventListener("change", () => mixChanged()); // once the slider is let go: the piano is rendered again
+      volume.addEventListener("input", () => {
+        setVolume(Number(volume.value));
+        if (playingStems()) mixChanged(); // heard while it moves
+      });
+      volume.addEventListener("change", () => mixChanged()); // a mix from the server waits for the slider to be let go
       volume.addEventListener("dblclick", () => {
         setVolume(100);
         mixChanged();
@@ -543,7 +547,7 @@ export function dimMutedStaves(): void {
 }
 
 const remix = debounce(() => {
-  if (state.source === "piano") setAudio({ keepPosition: true });
+  if (state.source === "piano") setAudio({ keepPosition: true, mixOnly: true });
   setExports();
 }, 450);
 
@@ -551,6 +555,7 @@ function mixChanged(): void {
   syncPartButtons();
   dimMutedStaves();
   tick(true);
+  if (playingStems()) setAudio({ mixOnly: true }); // only gains: at once, not after the pause for a server mix
   remix();
 }
 

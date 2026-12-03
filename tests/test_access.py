@@ -84,7 +84,8 @@ OPEN = {
     ("GET", "/api/session"), ("GET", "/api/health"), ("GET", "/api/samples"), ("POST", "/api/samples/{file}"),
     ("GET", "/api/scores"), ("GET", "/api/scores/{score_id}"), ("GET", "/api/scores/{score_id}/render"),
     ("GET", "/api/scores/{score_id}/info"), ("GET", "/api/scores/{score_id}/thumb.svg"),
-    ("GET", "/api/scores/{score_id}/audio.wav"), ("GET", "/api/note/{pitch}.wav"),
+    ("GET", "/api/scores/{score_id}/audio.wav"), ("GET", "/api/scores/{score_id}/stems.wav"),
+    ("GET", "/api/note/{pitch}.wav"),
 }  # fmt: skip
 
 
@@ -112,6 +113,11 @@ def test_spelling_it_otherwise_doesnt_help(guest, trick):
 def test_no_downloads(guest, shared):
     for end in ("audio.wav?download=true", "audio.wav?download=false", "score.mid", "score.musicxml", "scan", "text"):
         assert guest.get(f"/api/scores/{shared}/{end}").status_code == 403
+
+
+def test_stems_are_heavy_work_that_guests_wait_for(guest, shared):
+    assert access._HEAVY.fullmatch(f"/api/scores/{shared}/stems.wav")
+    assert guest.get(f"/api/scores/{'0' * 32}/stems.wav").status_code == 404
 
 
 def test_what_a_guest_is_told(admin, guest, shared):

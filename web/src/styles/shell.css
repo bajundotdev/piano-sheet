@@ -85,7 +85,8 @@ body:not([data-screen="score"]) :is(.top-left, .top-right, .transport, .seek, .d
 }
 .clock { min-width: 6.4rem; padding-inline: .4rem; font-size: .875rem; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; color: var(--color-ink-soft); }
 .pill { display: inline-flex; align-items: center; min-height: var(--touch); padding-inline: .2rem; border-radius: 999px; background: var(--color-raised); font-size: .875rem; font-weight: 500; white-space: nowrap; }
-.pill output { min-width: 4.2rem; text-align: center; font-variant-numeric: tabular-nums; }
+.pill output { display: inline-flex; align-items: center; justify-content: center; gap: .05rem; min-width: 4.2rem; text-align: center; font-variant-numeric: tabular-nums; }
+.note-sign { flex: none; margin-top: -.15em; }
 .pill-btn { display: grid; place-items: center; width: calc(var(--touch) - .4rem); height: calc(var(--touch) - .4rem); border-radius: 50%; &:hover:not(:disabled) { background: var(--color-line); } & .icon { width: 1rem; height: 1rem; } }
 .pill-key { padding-inline: .9rem; &:hover { background: color-mix(in srgb, var(--color-raised), var(--color-ink) 8%); } }
 .seek { position: relative; display: flex; align-items: center; height: 1rem; padding-inline: var(--gap); background: var(--color-panel); border-bottom: 1px solid var(--color-line); }

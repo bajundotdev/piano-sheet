@@ -261,3 +261,35 @@ def test_expressive_false_falls_back_to_straight_verovio(satb_render):
     exp_vels = {m.velocity for t in exp_mid.tracks[1:] for m in note_ons(t)}
     straight_vels = {m.velocity for t in straight_mid.tracks[1:] for m in note_ons(t)}
     assert len(exp_vels) > len(straight_vels), "expressive voicing shapes multiple velocity layers"
+
+
+# ---------- the tempo by the speed ----------
+
+TEMPO = """X:1
+T:Tempo
+M:{meter}
+L:1/8
+{mark}
+K:C
+CDE FGA | cde fga |]
+"""
+
+
+@pytest.mark.parametrize(
+    ("meter", "mark", "beat"),
+    [
+        ("6/8", "Q:3/8=54", {"unit": "quarter", "dots": 1, "bpm": 54, "marked": True}),
+        ("6/8", "Q:1/8=140", {"unit": "eighth", "dots": 0, "bpm": 140, "marked": True}),
+        ("3/4", "Q:1/4=84", {"unit": "quarter", "dots": 0, "bpm": 84, "marked": True}),
+        ("2/2", "Q:1/2=60", {"unit": "half", "dots": 0, "bpm": 60, "marked": True}),
+        ("3/4", "", {"unit": "quarter", "dots": 0, "bpm": 120, "marked": False}),
+        ("6/8", "", {"unit": "quarter", "dots": 1, "bpm": 80, "marked": False}),
+        ("2/2", "", {"unit": "half", "dots": 0, "bpm": 60, "marked": False}),
+    ],
+)
+def test_the_beat_is_the_one_the_score_writes(tmp_path, meter, mark, beat):
+    from app import abc, analysis
+
+    src = tmp_path / "t.abc"
+    src.write_text(TEMPO.format(meter=meter, mark=mark))
+    assert analysis.describe(abc.to_musicxml(src, tmp_path / "t.musicxml"))["beat"] == beat

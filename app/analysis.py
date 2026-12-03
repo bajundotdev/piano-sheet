@@ -49,8 +49,36 @@ def describe(path: Path) -> dict[str, Any]:
     mm = score.recurse().getElementsByClass("MetronomeMark").first()
     quarters = mm.getQuarterBPM() if mm is not None else None  # an eighth = 140 is 70 quarter notes a minute
     info["bpm"] = round(quarters) if quarters else None
+    info["beat"] = beat(mm, ts)
     info["annotations"] = expressive.extract_annotation_labels(path)
     return info
+
+
+DEFAULT_QUARTERS = 120.0  # Verovio plays a score without a tempo mark at 120 quarter notes a minute
+_UNITS = {4.0: "whole", 2.0: "half", 1.0: "quarter", 0.5: "eighth", 0.25: "16th", 0.125: "32nd"}
+
+
+def beat(mm: Any, ts: Any) -> dict[str, Any]:
+    """The tempo as the score writes it, a dotted quarter = 54 in 6/8 and so on, for the note sign by the speed. With
+    no mark it is the tempo the score is played at, in the beat of its meter."""
+    if mm is not None and mm.getQuarterBPM():
+        ref = mm.referent
+        unit = _UNITS.get(float(ref.quarterLength) / (1.5 if ref.dots == 1 else 1.75 if ref.dots == 2 else 1))
+        if unit and ref.dots <= 2:
+            number = mm.number or mm.getQuarterBPM() / float(ref.quarterLength)
+            return {"unit": unit, "dots": int(ref.dots), "bpm": round(float(number)), "marked": True}
+        return {"unit": "quarter", "dots": 0, "bpm": round(float(mm.getQuarterBPM())), "marked": True}
+    # A compound meter (6/8, 9/8, 12/16) is felt in dotted beats; 2/2 in halves
+    unit, dots, length = "quarter", 0, 1.0
+    if ts is not None:
+        num, den = ts.numerator, ts.denominator
+        if den in (8, 16) and num % 3 == 0 and num > 3:
+            unit, dots, length = ("quarter", 1, 1.5) if den == 8 else ("eighth", 1, 0.75)
+        elif den == 2:
+            unit, length = "half", 2.0
+        elif den == 8:
+            unit, length = "eighth", 0.5
+    return {"unit": unit, "dots": dots, "bpm": round(DEFAULT_QUARTERS / length), "marked": False}
 
 
 def to_musicxml(path: Path, out: Path, transpose: int = 0) -> Path:

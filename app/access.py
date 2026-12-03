@@ -22,12 +22,12 @@ _GUEST = [
         ("GET", r"/api/(session|health|samples|scores)"),
         ("POST", r"/api/samples/[^/]+"),  # opens the one shared copy of a sample
         ("GET", rf"/api/scores/{_ID}"),
-        ("GET", rf"/api/scores/{_ID}/(render|info|thumb\.svg|audio\.wav)"),
+        ("GET", rf"/api/scores/{_ID}/(render|info|thumb\.svg|audio\.wav|stems\.wav)"),
         ("GET", r"/api/note/\d{1,3}\.wav"),
     )
 ]
 # Seconds of work each, so guests do only a few of them at a time
-_HEAVY = re.compile(rf"/api/scores/{_ID}/(render|info|thumb\.svg|audio\.wav)")
+_HEAVY = re.compile(rf"/api/scores/{_ID}/(render|info|thumb\.svg|audio\.wav|stems\.wav)")
 _HEADERS = (
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"same-origin"),

@@ -16,7 +16,8 @@ def soundfont_ready() -> bool:
     return SOUNDFONT.is_file() and SOUNDFONT.stat().st_size > 1_000_000
 
 
-def render_wav(midi_path: Path, wav_path: Path) -> Path:
+def render_wav(midi_path: Path, wav_path: Path, *, sample_format: str = "s16") -> Path:
+    """`sample_format` "float" keeps a stem from clipping, so stems can be added up as they would have sounded."""
     if not soundfont_ready():
         raise SynthError(
             f"No SoundFont at {SOUNDFONT}. Run `docker compose up soundfont` or drop an .sf2 into ./soundfonts."
@@ -36,6 +37,7 @@ def render_wav(midi_path: Path, wav_path: Path) -> Path:
         "-g", str(SYNTH_GAIN),
         "-r", str(SAMPLE_RATE),
         "-T", "wav",
+        "-O", sample_format,
         "-F", str(tmp),
         str(SOUNDFONT),
         str(midi_path),

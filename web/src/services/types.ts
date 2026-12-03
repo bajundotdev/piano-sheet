@@ -60,6 +60,8 @@ export interface ScoreInfo {
   measures?: number;
   range?: { low: string; high: string; lowMidi: number; highMidi: number };
   bpm?: number | null;
+  /** The tempo as written (a dotted quarter = 54), or the one it is played at when nothing is written. */
+  beat?: { unit: "whole" | "half" | "quarter" | "eighth" | "16th" | "32nd"; dots: number; bpm: number; marked: boolean };
   annotations?: string[];
   /** Bars of a scan that don't add up to their meter. */
   checkBars?: { index: number; bar: string; parts: { part: number; got: string; want: string }[] }[];

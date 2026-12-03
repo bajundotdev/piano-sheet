@@ -32,6 +32,8 @@ ADMIN_HOSTS = frozenset(
     h.strip().lower() for h in os.environ.get("ADMIN_HOSTS", "localhost,127.0.0.1,::1").split(",") if h.strip()
 )
 GUEST_JOBS = max(1, int(os.environ.get("GUEST_JOBS", "2")))
+# FluidSynth runs at once when the staves of a score are rendered one by one, for the parts mixer
+STEM_JOBS = max(1, int(os.environ.get("STEM_JOBS", "3")))
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "40"))
 OMR_TIMEOUT_S = int(os.environ.get("OMR_TIMEOUT_S", "900"))
 # Render the sound of every piano key after starting, so that none is late on its first press

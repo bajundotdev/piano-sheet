@@ -3,6 +3,7 @@
 import base64
 import io
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 
@@ -315,6 +316,24 @@ def midi_bytes(
     """Render score MIDI. Track 0 holds the tempo curve and track n holds staff n; muted staves get
     their note-ons at velocity 0 so every timing and controller event stays in place. `levels` maps a
     staff to its volume in percent; staves it leaves out play at 100."""
+    _, make = midi_maker(path, transpose=transpose, expressive=expressive, names=names)
+    return make(mute, levels)
+
+
+def stem_midis(
+    path: Path, *, transpose: int = 0, expressive: bool = True, names: dict[int, str] | None = None
+) -> list[tuple[int, bytes]]:
+    """One MIDI file per staff, in staff order: that staff alone, every other muted. They share one performance, so
+    they keep the same timing and, played together, are the whole score."""
+    staves, make = midi_maker(path, transpose=transpose, expressive=expressive, names=names)
+    return [(n, make(frozenset(staves) - {n}, None)) for n in staves]
+
+
+def midi_maker(
+    path: Path, *, transpose: int = 0, expressive: bool = True, names: dict[int, str] | None = None
+) -> tuple[list[int], Callable[[frozenset[int], dict[int, int] | None], bytes]]:
+    """The staff numbers of a score, and a maker of its MIDI with some staves muted or quieter. The performance is
+    planned once, however many mixes are made of it."""
     tk = _toolkit(_transpose_opt(transpose))
     _load(tk, path)
     b64 = tk.renderToMIDI()
@@ -334,9 +353,26 @@ def midi_bytes(
         )
         for staff in staves:
             staff["label"] = (names or {}).get(staff["n"], staff["label"])
-        return expressive_mod.render_expressive_midi(plan, staves, mute=mute, levels=levels)
+
+        def expressive_midi(mute: frozenset[int], levels: dict[int, int] | None) -> bytes:
+            return expressive_mod.render_expressive_midi(plan, staves, mute=mute, levels=levels)
+
+        return [int(s["n"]) for s in staves], expressive_midi
     mid = mido.MidiFile(file=io.BytesIO(base64.b64decode(b64)))
     _settle_graces(tk, mid, path)
+    base = io.BytesIO()
+    mid.save(file=base)
+    settled = base.getvalue()
+
+    def straight_midi(mute: frozenset[int], levels: dict[int, int] | None) -> bytes:
+        return _straight_midi(mido.MidiFile(file=io.BytesIO(settled)), mute, levels, names)
+
+    return list(range(1, len(mid.tracks))), straight_midi
+
+
+def _straight_midi(
+    mid: mido.MidiFile, mute: frozenset[int], levels: dict[int, int] | None, names: dict[int, str] | None
+) -> bytes:
     for n, track in enumerate(mid.tracks):
         if n and (mute or levels):
             # Verovio gives the staves of one part the same channel. A mixed staff needs its own: volume is set per

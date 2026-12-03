@@ -1,4 +1,4 @@
-// Playback: the <audio> element plays the server-rendered WAV (or the user's recording) and the playhead
+// Playback: the <audio> element plays the server-rendered stems (or a mix, or the user's recording) and the playhead
 // is mapped back to Verovio's timemap to highlight notes, the current bar, the keys and the falling notes.
 
 import { api } from "../services/api";
@@ -11,6 +11,8 @@ import { noteName } from "../core/music";
 import { moving, playhead } from "../core/playhead";
 import { colourVar, labelFor, mixParams, shownStaff, state } from "../core/state";
 import { setTarget } from "./tuner";
+import { noteMarkup, noteWords } from "../core/notesign";
+import { applyMix, attach, playingStems, stemsPlayable } from "./stems";
 
 const TEMPO_STEPS = [50, 60, 70, 75, 80, 85, 90, 95, 100, 105, 110, 120, 135, 150, 175];
 let rate = 100;
@@ -30,9 +32,14 @@ export const pianoSourceText = (): string =>
   state.expressive ? "Grand piano, rendered from the score" : "Grand piano, straight tempo";
 
 export function setAudio(
-  opts: { keepPosition?: boolean; resumeAt?: number; wasPlaying?: boolean } = {},
+  opts: { keepPosition?: boolean; resumeAt?: number; wasPlaying?: boolean; mixOnly?: boolean } = {},
 ): void {
   if (state.source !== "piano" || !state.id) return;
+  // With the stems, a change to the mix is only a change of gains: it is heard at once and nothing stops
+  if (opts.mixOnly && playingStems()) {
+    applyMix();
+    return;
+  }
   const keep = Boolean(opts.keepPosition);
   const prev = keep && !state.audioReady ? state.pending : null;
   const resumeAt = opts.resumeAt ?? (prev ? prev.resumeAt : keep ? el.audio.currentTime : 0);
@@ -41,18 +48,29 @@ export function setAudio(
   setEnabled(false);
   if (!state.soundfont) return;
   if (!el.audio.paused) el.audio.pause();
-  el.audio.src = api.audioUrl(state.id, mixParams());
   const mix = mixParams();
+  const stems = stemsPlayable();
+  el.audio.src = stems
+    ? api.stemsUrl(state.id, { transpose: mix.transpose, expressive: mix.expressive })
+    : api.audioUrl(state.id, mix);
+  applyMix(false);
   setStatus(
-    Object.keys(mix.levels).length
-      ? "Re-rendering the piano at the new volumes…"
-      : mix.mute.length
-        ? "Re-rendering the piano without the muted parts…"
-        : "Preparing the piano…",
+    stems
+      ? "Preparing the piano…"
+      : Object.keys(mix.levels).length
+        ? "Re-rendering the piano at the new volumes…"
+        : mix.mute.length
+          ? "Re-rendering the piano without the muted parts…"
+          : "Preparing the piano…",
     "busy",
   );
   el.audio.load();
   state.pending = { resumeAt, wasPlaying };
+}
+
+/** This browser hears the stems mixed down: from now on the server mixes, as before. */
+function mixOnServer(): void {
+  if (state.source === "piano" && playingStems()) setAudio({ keepPosition: true });
 }
 
 export function initPlayer(): void {
@@ -142,6 +160,7 @@ export function initPlayer(): void {
     state.audioReady = false;
     setEnabled(false);
     el.audio.src = state.recordingUrl;
+    applyMix(false);
     el.audio.load();
     setStatus(`Loading ${f.name}…`, "busy");
     el.sourceLabel.textContent = `Your recording: ${f.name}`;
@@ -182,6 +201,7 @@ function stopLoop(): void {
 
 export function play(): void {
   if (!state.audioReady) return;
+  attach(mixOnServer);
   keepInLoop(true);
   el.audio.play().catch(() => {
     stopLoop();
@@ -235,9 +255,21 @@ function stepTempo(dir: number): void {
 }
 
 export function showTempo(): void {
-  const bpm = state.info?.bpm;
-  el.tempoVal.value = `${rate}%`;
-  el.tempoVal.title = `${rate}% of the written tempo${bpm ? `: ${Math.round((bpm * rate) / 100)} quarter notes a minute` : ""}`;
+  const beat = state.info?.beat;
+  const written = beat ? noteWords(beat.unit, beat.dots) : "";
+  if (beat) {
+    const played = Math.round((beat.bpm * rate) / 100);
+    // At 100% the score's own tempo; at another speed the tempo heard, and the speed
+    el.tempoVal.innerHTML = `${noteMarkup(beat.unit, beat.dots)}<span> = ${rate === 100 ? beat.bpm : `${played} · ${rate}%`}</span>`;
+    el.tempoVal.title =
+      `${rate}% of the ${beat.marked ? "written" : "usual"} tempo: ${played} ${written}s a minute` +
+      (rate === 100 ? "" : `, where the score has ${beat.bpm}`);
+    el.tempoVal.setAttribute("aria-label", `Speed ${rate}%, ${played} ${written}s a minute`);
+  } else {
+    el.tempoVal.textContent = `${rate}%`;
+    el.tempoVal.title = `${rate}% of the written tempo`;
+    el.tempoVal.setAttribute("aria-label", `Speed ${rate}%`);
+  }
   el.tempoDown.disabled = rate <= TEMPO_STEPS[0]!;
   el.tempoUp.disabled = rate >= TEMPO_STEPS[TEMPO_STEPS.length - 1]!;
 }

@@ -67,6 +67,15 @@ export function renderScore(id: string, q: RenderParams, signal?: AbortSignal): 
 export const audioUrl = (id: string, opts: MixParams = {}): string =>
   `/api/scores/${encodeURIComponent(id)}/audio.wav${buildMixQuery(opts)}`;
 
+/** Every staff on its own, for mixing while it plays; see app/stems.py. */
+export const stemsUrl = (id: string, opts: { transpose?: number; expressive?: boolean } = {}): string => {
+  const p = new URLSearchParams();
+  if (opts.transpose) p.set("transpose", String(opts.transpose));
+  if (opts.expressive === false) p.set("expressive", "false");
+  const q = p.toString();
+  return `/api/scores/${encodeURIComponent(id)}/stems.wav${q ? `?${q}` : ""}`;
+};
+
 export const midiUrl = (id: string, opts: MixParams = {}): string =>
   `/api/scores/${encodeURIComponent(id)}/score.mid${buildMixQuery(opts)}`;
 
@@ -75,6 +84,7 @@ export const aiStatus = (): Promise<AiWorkerStatus> => request<AiWorkerStatus>("
 export const api = Object.assign(request, {
   render: renderScore,
   audioUrl,
+  stemsUrl,
   midiUrl,
   aiStatus,
 });

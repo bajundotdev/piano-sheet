@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import abc, access, analysis, barcheck, config, edit, engrave, omr, place, printed, silent, staffnames, synth
+from . import abc, access, analysis, barcheck, config, edit, engrave, omr, place, printed, silent, staffnames, stems, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
@@ -963,7 +963,7 @@ def _mix_key(
 def _engine_id() -> str:
     """What decides how a score sounds, apart from the score: this code, its libraries and the piano."""
     h = hashlib.blake2b(digest_size=8)
-    for module in (engrave, engrave.expressive_mod, engrave.gracetime, synth):
+    for module in (engrave, engrave.expressive_mod, engrave.gracetime, synth, stems):
         h.update(Path(module.__file__).read_bytes())
     for package in ("verovio", "partitura"):
         h.update(importlib.metadata.version(package).encode())
@@ -994,10 +994,11 @@ KEPT_MIXES = 12  # with other keys or without some parts
 
 def _used_mix(path: Path) -> None:
     """Keep only the mixes used last, and the score as it is written."""
-    if path.stem in ("cache_t0", "cache_t0_straight"):
+    if path.stem in ("cache_t0", "cache_t0_straight", "cache_t0_stems", "cache_t0_stems_straight"):
         return
     os.utime(path, (time.time(), path.stat().st_mtime))  # not mtime: the ETag comes from it
-    mixes = [(p.stat().st_atime, p) for p in path.parent.glob(f"cache_t*{path.suffix}") if p.stem not in ("cache_t0", "cache_t0_straight")]
+    kept = ("cache_t0", "cache_t0_straight", "cache_t0_stems", "cache_t0_stems_straight")
+    mixes = [(p.stat().st_atime, p) for p in path.parent.glob(f"cache_t*{path.suffix}") if p.stem not in kept]
     for volume, keep in ((True, KEPT_VOLUME_MIXES), (False, KEPT_MIXES)):
         for _, old in sorted((m for m in mixes if ("_v" in m[1].stem) == volume), reverse=True)[keep:]:
             old.unlink(missing_ok=True)
@@ -1071,6 +1072,30 @@ def audio(
         filename=f"{_meta(d)['name']} (grand piano).wav" if download else None,
         headers={"Cache-Control": "no-cache"},
     )
+
+
+@app.get("/api/scores/{score_id}/stems.wav")
+def stems_wav(score_id: str, transpose: Transpose = 0, expressive: bool = True) -> FileResponse:
+    """Every staff on its own, for the parts mixer: the page mutes a staff, solos it or makes it quieter by itself,
+    while it plays, so nothing is rendered again. One file, so that the staves keep together; see app/stems.py."""
+    d = _score_dir(score_id)
+    wav = d / f"cache_t{transpose}_stems{'' if expressive else '_straight'}.wav"
+    with _lock(score_id):
+        _drop_old_mixes(d, transpose, expressive)
+        if not wav.exists():
+            try:
+                midis = engrave.stem_midis(
+                    _notation(d), transpose=transpose, expressive=expressive, names=_staff_names(d)
+                )
+                stems.render([m for _, m in midis], wav)
+            except engrave.EngraveError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except stems.StemError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except synth.SynthError as exc:
+                raise HTTPException(503, str(exc)) from exc
+        _used_mix(wav)
+    return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/scores/{score_id}/score.musicxml")
