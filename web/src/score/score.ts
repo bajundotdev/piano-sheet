@@ -552,10 +552,11 @@ const remix = debounce(() => {
 }, 450);
 
 function mixChanged(): void {
+  // Only gains: set first, so the sound changes before the page is redrawn, not after the pause for a server mix
+  if (playingStems()) setAudio({ mixOnly: true });
   syncPartButtons();
   dimMutedStaves();
   tick(true);
-  if (playingStems()) setAudio({ mixOnly: true }); // only gains: at once, not after the pause for a server mix
   remix();
 }
 
