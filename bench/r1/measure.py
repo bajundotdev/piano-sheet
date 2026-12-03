@@ -5,6 +5,12 @@ answer and writes runs/<date>-homr-<version>/report.md and report.json.
 
     ../homr/.venv/bin/python bench/r1/measure.py run          # scan and score
     ../homr/.venv/bin/python bench/r1/measure.py score <run>  # score an earlier run again
+    ../homr/.venv/bin/python bench/r1/measure.py run --set h1 --reader handwritten
+
+--set picks the pages (r1, or h1 for the handwritten pages in bench/h1) and where runs go.
+--reader rog scans through the ROG the way the app does; --reader handwritten reads each page
+here with the homr fork's handwriting reader (python -m homr.handwritten) and also counts the
+staves it found against the staves drawn.
 
 Per page: wrong or missed notes, extra notes (pitch, length and accidental must all match),
 OMR-NED and its pitch and rhythm parts (homr's scoring, notes and rests only), bars that
@@ -22,14 +28,28 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 APP = HERE.parents[1]
-RUNS = HERE / "runs"
+BENCH = HERE.parent
 DEFAULT_HOMR = APP.parent / "homr"
 ROG = os.environ.get("ROG_AI_URL", "http://rog-ai:8090")
 
 
-def _group(page: str) -> str:
-    number = int(page.split("-")[1])
+def _group(page: Path) -> str:
+    source = page / "source.json"
+    if page.name.startswith("h1-") and source.exists():
+        return json.loads(source.read_text(encoding="utf-8"))["kind"]
+    number = int(page.name.split("-")[1])
     return "engraved" if number <= 10 else "engraved, look added" if number <= 14 else "real"
+
+
+def _staves(page: Path, run: Path) -> dict:
+    """Staves drawn (source.json) and found (the handwriting reader's .staves.json), for H1."""
+    source, found = page / "source.json", run / f"{page.name}.staves.json"
+    if not page.name.startswith("h1-") or not source.exists():
+        return {}
+    row = {"staves": json.loads(source.read_text(encoding="utf-8"))["staves"]}
+    if found.exists():
+        row["staves_found"] = json.loads(found.read_text(encoding="utf-8"))["staves"]
+    return row
 
 
 def _homr_on_rog() -> str:
@@ -59,14 +79,14 @@ def _score_page(answer: str, reading: str) -> dict:
     }
 
 
-def score(run: Path) -> dict:
+def score(run: Path, pages: Path) -> dict:
     sys.path.insert(0, str(HERE))
     from build import _bars_add_up
 
     timings = json.loads((run / "timings.json").read_text(encoding="utf-8"))
     rows = []
-    for page in sorted(p for p in (HERE / "pages").iterdir() if p.is_dir()):
-        row = {"page": page.name, "group": _group(page.name), **timings.get(page.name, {})}
+    for page in sorted(p for p in pages.iterdir() if p.is_dir()):
+        row = {"page": page.name, "group": _group(page), **timings.get(page.name, {}), **_staves(page, run)}
         reading = run / f"{page.name}.musicxml"
         if reading.exists():
             row.update(_score_page((page / "answer.musicxml").read_text(encoding="utf-8"),
@@ -90,10 +110,13 @@ def score(run: Path) -> dict:
                 "wrong_or_missed_per_page": round(statistics.mean(r["wrong_or_missed"] for r in rs), 1),
                 "ned": round(statistics.mean(r["ned"] for r in rs), 1),
             }
-            for g in ("engraved", "engraved, look added", "real")
+            for g in dict.fromkeys(r["group"] for r in read)
             if (rs := [r for r in read if r["group"] == g])
         },
     }
+    if drawn := [r for r in rows if "staves" in r]:
+        summary["staves"] = sum(r["staves"] for r in drawn)
+        summary["staves_found"] = sum(r.get("staves_found", 0) for r in drawn)
     meta = json.loads((run / "run.json").read_text(encoding="utf-8")) if (run / "run.json").exists() else {}
     report = {**meta, "summary": summary, "pages": rows}
     (run / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -106,7 +129,8 @@ def _markdown(report: dict) -> str:
     lines = [
         f"# R2 measure, {report.get('date', '?')}, homr {report.get('homr', '?')}", "",
         f"{s['read']} of {s['pages']} pages read. Notes right: {s['note_accuracy']} %. "
-        f"Wrong or missed notes a page: {s['wrong_or_missed_per_page']}; extra notes a page: {s['extra_per_page']}.", "",
+        f"Wrong or missed notes a page: {s['wrong_or_missed_per_page']}; extra notes a page: {s['extra_per_page']}"
+        + (f"; staves found: {s['staves_found']} of {s['staves']}." if "staves" in s else "."), "",
         "| Group | Pages | Wrong or missed a page | OMR-NED % |", "|---|---|---|---|",
     ]
     lines += [f"| {g} | {v['pages']} | {v['wrong_or_missed_per_page']} | {v['ned']} |" for g, v in s["by_group"].items()]
@@ -121,15 +145,53 @@ def _markdown(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run() -> Path:
-    homr = _homr_on_rog()
+def _read_handwritten(pages: Path, folder: Path, homr: Path) -> None:
+    """Reads every page here with the homr fork's handwriting reader and keeps its .musicxml
+    and .staves.json in the run folder."""
+    import shutil
+    import tempfile
+
+    timings = {}
+    for page in sorted(p for p in pages.iterdir() if p.is_dir()):
+        image = next(page.glob("page.*"))
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / f"{page.name}{image.suffix}"
+            shutil.copy(image, copy)
+            started = time.monotonic()
+            done = subprocess.run([str(homr / ".venv/bin/python"), "-m", "homr.handwritten", str(copy)],
+                                  cwd=homr, capture_output=True, text=True)
+            seconds = round(time.monotonic() - started, 1)
+            for suffix in (".musicxml", ".staves.json"):
+                made = copy.with_suffix(suffix)
+                if made.exists():
+                    shutil.copy(made, folder / f"{page.name}{suffix}")
+        timings[page.name] = {"seconds": seconds}
+        if done.returncode != 0:
+            timings[page.name]["error"] = (done.stderr.strip().splitlines() or ["failed"])[-1]
+        print(f"{page.name}: {seconds} s {timings[page.name].get('error', '')}", flush=True)
+    (folder / "timings.json").write_text(json.dumps(timings, indent=2) + "\n", encoding="utf-8")
+
+
+def run(set_name: str, reader: str, homr: Path) -> Path:
+    pages, runs = BENCH / set_name / "pages", BENCH / set_name / "runs"
+    version = _homr_on_rog() if reader == "rog" else _local_homr(homr)
     stamp = time.strftime("%Y-%m-%d-%H%M")
-    folder = RUNS / f"{stamp}-homr-{homr}"
+    folder = runs / f"{stamp}-{reader}-homr-{version}"
     folder.mkdir(parents=True)
-    (folder / "run.json").write_text(json.dumps({"date": stamp, "homr": homr, "rog": ROG}, indent=2) + "\n", encoding="utf-8")
-    subprocess.run([str(APP / ".venv/bin/python"), str(HERE / "scan_pages.py"), str(folder)],
-                   cwd=APP, env={**os.environ, "ROG_AI_URL": ROG}, check=True)
+    meta = {"date": stamp, "set": set_name, "reader": reader, "homr": version, "rog": ROG if reader == "rog" else None}
+    (folder / "run.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    if reader == "rog":
+        subprocess.run([str(APP / ".venv/bin/python"), str(HERE / "scan_pages.py"), str(folder), str(pages)],
+                       cwd=APP, env={**os.environ, "ROG_AI_URL": ROG}, check=True)
+    else:
+        _read_handwritten(pages, folder, homr)
     return folder
+
+
+def _local_homr(homr: Path) -> str:
+    head = subprocess.run(["git", "-C", str(homr), "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
+    dirty = subprocess.run(["git", "-C", str(homr), "status", "--porcelain"], capture_output=True, text=True).stdout
+    return head.stdout.strip() + ("+changes" if dirty.strip() else "")
 
 
 def main() -> None:
@@ -137,10 +199,12 @@ def main() -> None:
     parser.add_argument("command", choices=["run", "score"])
     parser.add_argument("folder", nargs="?", type=Path, help="an earlier run, for score")
     parser.add_argument("--homr", type=Path, default=DEFAULT_HOMR, help="checkout of the homr fork")
+    parser.add_argument("--set", default="r1", choices=["r1", "h1"], help="which pages to measure")
+    parser.add_argument("--reader", default="rog", choices=["rog", "handwritten"], help="who reads the pages")
     args = parser.parse_args()
     sys.path.insert(0, str(args.homr.resolve()))
-    folder = run() if args.command == "run" else args.folder
-    report = score(folder)
+    folder = run(args.set, args.reader, args.homr.resolve()) if args.command == "run" else args.folder
+    report = score(folder, BENCH / args.set / "pages")
     print((folder / "report.md").read_text(encoding="utf-8"))
     print(json.dumps(report["summary"], indent=2))
 
