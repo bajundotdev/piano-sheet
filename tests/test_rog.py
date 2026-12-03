@@ -557,7 +557,7 @@ def test_mac_and_rog_compose_dockerfile_and_env_contracts():
     assert "WITH_OMR=0" in env_example
 
     rog_pyproject = (root / "rog" / "pyproject.toml").read_text(encoding="utf-8")
-    assert "homr[cuda] @ git+https://github.com/bajundotdev/homr@7150c70" in rog_pyproject
+    assert "homr[cuda] @ git+https://github.com/bajundotdev/homr@97d0b9c" in rog_pyproject
     assert "torch" not in rog_pyproject, "torch pulls in CUDA 12 libraries that break onnxruntime's CUDA 13 ones"
     assert "partitura" in rog_pyproject
 
