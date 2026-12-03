@@ -13,3 +13,6 @@ soundfonts/*
 work/*
 !work/.gitkeep
 .pytest_cache/
+# R1 pages and R2 runs: the chorale encodings must stay private
+bench/r1/pages/
+bench/r1/runs/
