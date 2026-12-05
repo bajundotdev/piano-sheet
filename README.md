@@ -150,10 +150,10 @@ Put inputs in `./work`. SVG pages, MIDI and the grand piano WAV are written to `
 
 ## Tests
 
-The full 669-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
+The full 696-test suite — including FluidSynth + Salamander WAV audio tests, built `web/dist` UI tests, open-source `RapidOCR`/OpenCV/VLM annotation enrichment, expressive piano rendition & sub-ms warped `timemap` sync, and ROG GPU client/worker contracts — runs in the test image:
 
 ```bash
 docker compose --profile test run --rm --build test
 ```
 
-Without Docker, `uv run pytest` runs locally and skips only the three FluidSynth audio tests when FluidSynth or the SoundFont is missing on the host (plus the two built-UI tests when `web/dist` is unbuilt).
+Without Docker, `uv run pytest` runs locally and skips only the three FluidSynth audio tests when FluidSynth or the SoundFont is missing on the host (plus the two built-UI tests when `web/dist` is unbuilt). `tests/test_bench_measure.py` needs homr's scoring from a homr checkout beside this repo, so it skips in the test image (695 passed, 1 skipped) and runs with `../homr/.venv/bin/python -m pytest tests/test_bench_measure.py`.

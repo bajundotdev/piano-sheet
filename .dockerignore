@@ -15,3 +15,5 @@ work
 .coverage
 web/node_modules
 web/dist
+bench/*/pages
+bench/*/runs

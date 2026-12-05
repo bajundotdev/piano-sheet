@@ -80,6 +80,9 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
 COPY pyproject.toml compose.yaml .env.example ./
 COPY rog ./rog
 COPY tests ./tests
-RUN python -m compileall -q rog tests
+# The H1 tool and the R1 build helper it imports; the page sets themselves stay out (.dockerignore).
+COPY bench/h1/h1.py ./bench/h1/h1.py
+COPY bench/r1/build.py ./bench/r1/build.py
+RUN python -m compileall -q rog tests bench
 USER piano
 CMD ["pytest", "-p", "no:cacheprovider"]

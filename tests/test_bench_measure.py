@@ -9,10 +9,11 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("editdistance")
-
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO.parent / "homr"))
+# homr's scoring lives in its checkout (validation/), not in the installed package, so the test
+# image skips this file.
+pytest.importorskip("validation.ned_score", reason="needs a homr checkout beside this repo (validation/ and editdistance)")
 sys.path.insert(0, str(REPO / "bench" / "r1"))
 
 import measure  # noqa: E402
