@@ -102,7 +102,15 @@
   background: var(--color-panel); border: 1px solid var(--color-line); box-shadow: 0 6px 20px rgb(0 0 0 / .18);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.status-busy { color: var(--color-ink); }
+.status-busy {
+  color: var(--color-ink);
+  background-image: linear-gradient(100deg, transparent 30%, color-mix(in oklab, var(--color-accent) 16%, transparent) 50%, transparent 70%);
+  background-size: 250% 100%; background-repeat: no-repeat;
+  animation: sweep 1.4s linear infinite, status-in .25s ease-out;
+}
+.status-busy::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 35%; border-radius: 2px; background: var(--color-accent); animation: indeterminate 1.4s ease-in-out infinite; }
+@keyframes indeterminate { from { left: -35%; } to { left: 100%; } }
+@keyframes status-in { from { opacity: 0; translate: 0 -4px; } }
 .status-busy::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .5rem; border-radius: 50%; background: var(--color-accent); animation: pulse 1.2s infinite; }
 .status-error { color: var(--color-danger); white-space: normal; border-radius: .9rem; }
 .status-ok { color: var(--color-accent-strong); }
