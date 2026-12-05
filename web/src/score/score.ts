@@ -21,6 +21,7 @@ import {
 } from "../core/state";
 import { current, layout } from "./layouts";
 import { playingStems } from "./stems";
+import { hasSkeleton, markRendering, showSkeleton } from "./skeleton";
 import type { Rendered, ScoreInfo, ScoreMeta, TimemapEntry } from "../services/types";
 import { onAudio } from "../core/audioel";
 
@@ -56,6 +57,7 @@ export async function loadScore(meta: ScoreMeta, { keepTranspose = false } = {})
   }
   if (state.source !== "piano") usePiano(false);
   go({ screen: "score", id: meta.id });
+  showSkeleton(layout.get());
   markOpened(meta.id);
   el.title.textContent = meta.name;
   document.title = `${meta.name} · Piano Sheet`;
@@ -207,6 +209,8 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
   const asked = current().request(available(), state.zoom);
   const clefs = Object.entries(state.clefs).map(([n, c]) => `${n}:${c}`).join(",");
   const prevTimemap = state.timemap;
+  const fromSkeleton = hasSkeleton();
+  if (!fromSkeleton) markRendering(true);
   try {
     const r = await api.render(
       state.id,
@@ -229,7 +233,7 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
     el.score.dataset.layout = name;
     el.score.replaceChildren(
       ...r.pages.map((svg, i) => {
-        const page = h("div", { class: "page" });
+        const page = h("div", { class: fromSkeleton ? "page page-in" : "page" });
         page.innerHTML = svg; // Verovio's own SVG output for the user's own score (localhost tool)
         const svgEl = page.querySelector("svg");
         if (svgEl) {
@@ -239,6 +243,7 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
         return page;
       }),
     );
+    markRendering(false);
     fitPages();
     indexScore(r);
     refreshLoop();
@@ -256,7 +261,10 @@ export async function render({ newScore = false, reloadAudio = true, keepPositio
     updateExportLinks();
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") return;
-    if (seq === state.renderSeq) setStatus(e instanceof Error ? e.message : String(e), "error");
+    if (seq !== state.renderSeq) return;
+    markRendering(false);
+    if (hasSkeleton()) el.score.replaceChildren();
+    setStatus(e instanceof Error ? e.message : String(e), "error");
   }
 }
 
