@@ -23,6 +23,9 @@ export const silentThroughWebAudio = (vendor = globalThis.navigator?.vendor ?? "
 let works = !silentThroughWebAudio();
 let probing: Promise<boolean> | null = null;
 
+/** The <audio> element is heard through Web Audio, which can't be undone: it stays the element. */
+export const hooked = (): boolean => graph !== null;
+
 /** Whether this score's piano can be mixed here, from stems. */
 export const stemsPlayable = (): boolean => works && state.staves.length >= 1 && state.staves.length <= MAX_STEMS;
 

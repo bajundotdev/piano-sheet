@@ -11,7 +11,9 @@ import { noteName } from "../core/music";
 import { moving, playhead } from "../core/playhead";
 import { colourVar, labelFor, mixParams, shownStaff, state } from "../core/state";
 import { noteMarkup, noteWords } from "../core/notesign";
-import { applyMix, attach, playingStems, stemsPlayable } from "./stems";
+import { applyMix, attach, hooked, playingStems, stemsPlayable } from "./stems";
+import { cancelHandover, handOver } from "./handover";
+import { onAudio } from "../core/audioel";
 
 const TEMPO_STEPS = [50, 60, 70, 75, 80, 85, 90, 95, 100, 105, 110, 120, 135, 150, 175];
 let rate = 100;
@@ -41,6 +43,26 @@ export function setAudio(
     applyMix();
     return;
   }
+  // Mixed by the server (Safari): the old mix plays on until the new one takes over
+  if (opts.mixOnly && !hooked() && state.audioReady && !el.audio.paused) {
+    const mix = mixParams();
+    setStatus(
+      Object.keys(mix.levels).length
+        ? "Re-rendering the piano at the new volumes; it plays on meanwhile…"
+        : "Re-rendering the piano without the muted parts; it plays on meanwhile…",
+      "busy",
+    );
+    handOver(api.audioUrl(state.id, mix), () => new Audio(), (ok) => {
+      if (!ok) {
+        setAudio({ keepPosition: true }); // as before: stop, load, go on
+        return;
+      }
+      if (statusIs("busy")) setStatus("");
+      tick(true);
+    });
+    return;
+  }
+  cancelHandover();
   const keep = Boolean(opts.keepPosition);
   const prev = keep && !state.audioReady ? state.pending : null;
   const resumeAt = opts.resumeAt ?? (prev ? prev.resumeAt : keep ? el.audio.currentTime : 0);
@@ -76,7 +98,7 @@ function mixOnServer(): void {
 
 export function initPlayer(): void {
   el.audio.preservesPitch = true;
-  el.audio.addEventListener("canplay", () => {
+  onAudio("canplay", () => {
     if (state.audioReady) return;
     state.audioReady = true;
     setEnabled(true);
@@ -88,7 +110,7 @@ export function initPlayer(): void {
     tick(true);
     if (p?.wasPlaying) play();
   });
-  el.audio.addEventListener("error", async () => {
+  onAudio("error", async () => {
     if (!el.audio.src) return;
     if (state.source !== "piano") {
       setStatus("This browser can't play that recording. Try WAV or MP3.", "error");
@@ -105,19 +127,19 @@ export function initPlayer(): void {
     }
     setStatus(msg, "error");
   });
-  el.audio.addEventListener("play", () => {
+  onAudio("play", () => {
     showPlaying(true);
     startLoop();
   });
-  el.audio.addEventListener("pause", () => {
+  onAudio("pause", () => {
     stopLoop();
     showPlaying(false);
     tick();
   });
   // Frames stop in a background tab, so the loop is also kept here
-  el.audio.addEventListener("timeupdate", keepInLoop);
+  onAudio("timeupdate", keepInLoop);
   initLoop((ms) => seekTo(ms));
-  el.audio.addEventListener("ended", () => {
+  onAudio("ended", () => {
     if (isLooping()) {
       keepInLoop(true);
       play();

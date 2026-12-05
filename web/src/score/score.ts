@@ -22,6 +22,7 @@ import {
 import { current, layout } from "./layouts";
 import { playingStems } from "./stems";
 import type { Rendered, ScoreInfo, ScoreMeta, TimemapEntry } from "../services/types";
+import { onAudio } from "../core/audioel";
 
 const debounce = <A extends unknown[]>(fn: (...a: A) => void, ms: number) => {
   let t: ReturnType<typeof setTimeout> | undefined;
@@ -609,7 +610,7 @@ export function initParts(): void {
     if (!first) void relayout();
     first = false;
   });
-  el.audio.addEventListener("pause", () => {
+  onAudio("pause", () => {
     if (pendingResizeRender && state.id) void render({ reloadAudio: false });
   });
 }

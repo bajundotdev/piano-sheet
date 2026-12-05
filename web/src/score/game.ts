@@ -16,6 +16,7 @@ import { holdKey, markKey, setHolding } from "./keyboard";
 import { listen, reason, type Heard, type Listener } from "./listen";
 import { pause, speed, tick } from "./player";
 import { offBy } from "./voice";
+import { onAudio } from "../core/audioel";
 
 interface Hooks {
   /** The piano roll and the falling notes have to be seen. */
@@ -727,7 +728,7 @@ export function initGame(h_: Hooks): void {
   el.gameBtn.addEventListener("click", () => (phase === "off" ? setup() : undefined));
   el.viewBtn.addEventListener("click", () => phase !== "off" && mode.set("view"));
   mode.watch((m) => m !== "game" && leave());
-  el.audio.addEventListener("play", () => phase !== "off" && mode.set("view"));
+  onAudio("play", () => phase !== "off" && mode.set("view"));
   addEventListener("pagehide", () => phase !== "off" && mode.set("view"));
   // A click on the sheet goes on from there
   el.score.addEventListener("click", (e) => {

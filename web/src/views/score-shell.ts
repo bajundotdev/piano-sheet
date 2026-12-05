@@ -7,6 +7,7 @@ import { store } from "../core/store";
 import { leaveEdit } from "../score/edit";
 import { setFalling, setKeyLabels } from "../score/keyboard";
 import { LAYOUTS, layout, setLayout, type LayoutName } from "../score/layouts";
+import { onAudio } from "../core/audioel";
 
 type Labels = "white" | "all" | "off";
 
@@ -125,7 +126,7 @@ function initOnly(): void {
     el.onlyPlay.querySelector(".i-pause")?.classList.toggle("hidden", !on);
     el.onlyPlay.setAttribute("aria-label", on ? "Pause" : "Play");
   };
-  for (const e of ["play", "pause", "ended"]) el.audio.addEventListener(e, showPlaying);
+  for (const e of ["play", "pause", "ended"] as const) onAudio(e, showPlaying);
   route.watch((r) => r.screen !== "score" && scoreOnly.set(false));
 }
 

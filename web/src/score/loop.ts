@@ -6,6 +6,7 @@ import { route } from "../core/router";
 import { el, h, setStatus } from "../core/dom";
 import { state } from "../core/state";
 import { store } from "../core/store";
+import { onAudio } from "../core/audioel";
 
 /** A bar each time it is played. */
 interface Played {
@@ -273,7 +274,7 @@ export function initLoop(seekTo: (ms: number) => void): void {
   el.loopToHere.addEventListener("click", () => setEnd(current()));
   el.loopChoose.addEventListener("click", startChoosing);
   el.score.addEventListener("click", choose, true);
-  el.audio.addEventListener("loadedmetadata", draw);
+  onAudio("loadedmetadata", draw);
   addEventListener("keydown", (e) => {
     if (e.key === "Escape" && choosing) stopChoosing();
   });
