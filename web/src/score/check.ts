@@ -2,6 +2,7 @@
 
 import { el, h } from "../core/dom";
 import { boxOf } from "./loop";
+import { showGuesses } from "./guesses";
 import { state } from "../core/state";
 
 let bands: HTMLElement[] = [];
@@ -12,6 +13,8 @@ const describe = (parts: { part: number; got: string; want: string }[]): string 
 export function showChecks(seek: (ms: number) => void): void {
   for (const b of bands) b.remove();
   bands = [];
+  el.reader.textContent = state.info?.reader ? `Read by ${state.info.reader}` : "";
+  el.reader.hidden = !state.info?.reader;
   const list = state.info?.checkBars ?? [];
   el.checkBox.hidden = list.length === 0;
   el.checkLabel.textContent = list.length === 1 ? "Check 1 bar" : `Check ${list.length} bars`;
@@ -29,6 +32,7 @@ export function showChecks(seek: (ms: number) => void): void {
       return h("li", {}, b);
     }),
   );
+  showGuesses();
   for (const c of list) {
     const node = printed[c.index];
     const page = node?.closest<HTMLElement>(".page");

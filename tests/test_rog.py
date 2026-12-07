@@ -557,7 +557,7 @@ def test_mac_and_rog_compose_dockerfile_and_env_contracts():
     assert "WITH_OMR=0" in env_example
 
     rog_pyproject = (root / "rog" / "pyproject.toml").read_text(encoding="utf-8")
-    assert "homr[cuda] @ git+https://github.com/bajundotdev/homr@97d0b9c" in rog_pyproject
+    assert "homr[cuda] @ git+https://github.com/bajundotdev/homr@c9136c6" in rog_pyproject
     assert "torch" not in rog_pyproject, "torch pulls in CUDA 12 libraries that break onnxruntime's CUDA 13 ones"
     assert "partitura" in rog_pyproject
 
@@ -736,3 +736,228 @@ def test_expressive_tempo_counts_the_printed_note(unit, quarters):
     xml = SAMPLE_XML.replace("<!-- imgpos", mark + "<!-- imgpos", 1)
     _notes, markings = rog_server._parse_score_events(xml.encode(), "musicxml", 0)
     assert markings["baseBpm"] == quarters
+
+
+# ---------- handwritten reader ----------
+
+
+def _fake_reader_cmd(monkeypatch, tmp_path, body: str) -> Path:
+    """Replace `python -m homr.handwritten` with a script that logs its arguments, then runs body."""
+    log = tmp_path / "args.log"
+    script = tmp_path / "handwritten"
+    script.write_text(f'#!/bin/sh\necho "$@" > {log}\n{body}\n')
+    script.chmod(0o755)
+    monkeypatch.setattr(rog_server, "_handwritten_command", lambda: [str(script)])
+    return log
+
+
+_WRITES_BOTH = (
+    f"cat > \"${{1%.*}}.musicxml\" <<'XML'\n{SAMPLE_XML}\nXML\n"
+    'echo \'{"reader": "h-1"}\' > "${1%.*}.staves.json"'
+)
+
+
+def _post_handwritten(c, name="page.png"):
+    r = c.post("/v1/handwritten/jobs", files={"file": (name, b"png", "image/png")})
+    assert r.status_code == 202
+    return _await_job(c, r.json()["id"])
+
+
+def test_handwritten_job_returns_musicxml_and_reader(monkeypatch, tmp_path):
+    reader = tmp_path / "current"
+    reader.mkdir()
+    monkeypatch.setenv("HANDWRITTEN_READER", str(reader))
+    log = _fake_reader_cmd(monkeypatch, tmp_path, _WRITES_BOTH)
+    with TestClient(rog_server.app) as c:
+        job = _post_handwritten(c)
+    assert job["status"] == "done", job
+    assert job["result"]["summary"]["reader"] == "h-1"
+    assert "annotations" not in job["result"]["summary"] and "added" not in job["result"]["summary"]
+    assert "<score-partwise" in job["result"]["musicxml"]
+    assert f"--reader {reader}" in log.read_text()
+
+
+def test_handwritten_without_staff_is_a_clear_422(monkeypatch, tmp_path):
+    monkeypatch.setenv("HANDWRITTEN_READER", str(tmp_path / "none"))
+    _fake_reader_cmd(monkeypatch, tmp_path, 'echo "No staff found on this picture." >&2; exit 2')
+    with TestClient(rog_server.app) as c:
+        job = _post_handwritten(c)
+    assert (job["status"], job["code"]) == ("error", 422)
+    assert job["error"] == "No staff found on this picture."
+
+
+def test_missing_current_reader_falls_back_to_stock_and_says_so(monkeypatch, tmp_path):
+    monkeypatch.setenv("HANDWRITTEN_READER", str(tmp_path / "none"))
+    stock = _WRITES_BOTH.replace("h-1", "stock-617")
+    log = _fake_reader_cmd(monkeypatch, tmp_path, stock)
+    assert rog_server._handwritten_reader() is None
+    with TestClient(rog_server.app) as c:
+        job = _post_handwritten(c)
+    assert job["status"] == "done", job
+    assert "--reader" not in log.read_text()
+    assert job["result"]["summary"]["reader"] == "stock-617"
+
+
+def test_incomplete_reader_is_a_503(monkeypatch, tmp_path):
+    reader = tmp_path / "current"
+    reader.mkdir()
+    monkeypatch.setenv("HANDWRITTEN_READER", str(reader))
+    _fake_reader_cmd(monkeypatch, tmp_path, f'echo "No reader at {reader}" >&2; exit 2')
+    with TestClient(rog_server.app) as c:
+        job = _post_handwritten(c)
+    assert (job["status"], job["code"]) == ("error", 503)
+    assert job["error"] == f"The handwriting reader on the ROG is incomplete ({reader})."
+
+
+def test_multi_page_pdf_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setattr(rog_server, "_page_count", lambda _p: 2)
+    log = _fake_reader_cmd(monkeypatch, tmp_path, _WRITES_BOTH)
+    with TestClient(rog_server.app) as c:
+        r = c.post("/v1/handwritten/jobs", files={"file": ("m.pdf", b"%PDF", "application/pdf")})
+        job = _await_job(c, r.json()["id"])
+    assert (job["status"], job["code"]) == ("error", 422)
+    assert job["error"] == "Handwritten PDFs are read one page at a time. This one has 2 pages."
+    assert not log.exists()
+
+
+def test_single_page_pdf_is_rendered_then_read(monkeypatch, tmp_path):
+    monkeypatch.setattr(rog_server, "_page_count", lambda _p: 1)
+
+    def render(pdf: Path) -> Path:
+        img = pdf.with_name("rendered.png")
+        img.write_bytes(b"png")
+        return img
+
+    monkeypatch.setattr(rog_server, "_render_pdf_page", render)
+    log = _fake_reader_cmd(monkeypatch, tmp_path, _WRITES_BOTH)
+    with TestClient(rog_server.app) as c:
+        r = c.post("/v1/handwritten/jobs", files={"file": ("one.pdf", b"%PDF", "application/pdf")})
+        job = _await_job(c, r.json()["id"])
+    assert job["status"] == "done", job
+    assert "rendered.png" in log.read_text()
+
+
+def test_same_bytes_on_the_two_endpoints_are_two_jobs(monkeypatch):
+    release = threading.Event()
+
+    def read(stem, ext, data, progress=None):
+        assert release.wait(10)
+        return {"musicxml": "printed"}
+
+    def read_hw(stem, ext, data, progress=None):
+        assert release.wait(10)
+        return {"musicxml": "handwritten"}
+
+    monkeypatch.setattr(rog_server, "_read_scan", read)
+    monkeypatch.setattr(rog_server, "_read_handwritten", read_hw)
+    with TestClient(rog_server.app) as c:
+        files = {"file": ("p.png", b"same-bytes", "image/png")}
+        a = c.post("/v1/omr/jobs", files=files).json()["id"]
+        b = c.post("/v1/handwritten/jobs", files=files).json()["id"]
+        assert a != b
+        release.set()
+        assert _await_job(c, a)["result"]["musicxml"] == "printed"
+        assert _await_job(c, b)["result"]["musicxml"] == "handwritten"
+
+
+def test_rog_client_posts_handwriting_to_its_route(monkeypatch, scan):
+    jobs = _Jobs(DONE)
+    monkeypatch.setattr(rog_client, "_request", jobs)
+    rog_client.omr_and_annotate(scan, route="handwritten")
+    assert jobs.calls[0] == ("POST", "/v1/handwritten/jobs")
+    # a worker without the route is not asked for the printed reading instead
+    seen = []
+
+    def old_worker(url, tok, method, path, **_kw):
+        seen.append(path)
+        return 404, {"content-type": "application/json"}, b'{"detail": "Not found"}'
+
+    monkeypatch.setattr(rog_client, "_request", old_worker)
+    with pytest.raises(rog_client.RogError, match="404"):
+        rog_client.omr_and_annotate(scan, route="handwritten")
+    assert seen == ["/v1/handwritten/jobs"]
+
+
+def test_handwritten_scan_has_no_local_fallback(monkeypatch, tmp_path):
+    import subprocess
+    import types
+
+    from app import omr
+
+    def unreachable(*_a, **_k):
+        raise rog_client.RogUnavailableError("asleep")
+
+    ran = []
+    monkeypatch.setattr(omr, "_homr", lambda: "/usr/bin/homr")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: ran.append(a))
+    monkeypatch.setattr(omr, "_rog_client", lambda: types.SimpleNamespace(configured=lambda: True, omr_and_annotate=unreachable))
+    scan = tmp_path / "page.png"
+    scan.write_bytes(b"png")
+    with pytest.raises(omr.OmrError) as caught:
+        omr.scan_to_musicxml(scan, handwritten=True)
+    assert str(caught.value) == "Handwritten music is read on the ROG, which couldn't be reached. Try again when it's on."
+    assert ran == []
+
+
+# ---------- what the scan card says when the handwriting reader refuses ----------
+
+
+def _handwritten_scan(tmp_path):
+    scan = tmp_path / "hand.png"
+    scan.write_bytes(b"\x89PNG not really")
+    return scan
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["No staff found on this picture.", "The handwriting reader on the ROG is incomplete (/home/x/handwritten/readers/h-1)."],
+)
+def test_handwritten_refusal_reaches_the_card_as_the_workers_own_sentence(monkeypatch, tmp_path, said):
+    from app import omr
+
+    def refuse(scan, progress=None, route="omr"):
+        raise rog_client.RogError(f"ROG OMR failed (HTTP 422: {said})", detail=said)
+
+    monkeypatch.setattr(rog_client, "omr_and_annotate", refuse)
+    monkeypatch.setattr(rog_client, "configured", lambda: True)
+    with pytest.raises(omr.OmrError) as caught:
+        omr.scan_to_musicxml(_handwritten_scan(tmp_path), handwritten=True)
+    assert str(caught.value) == said
+
+
+def test_handwritten_incomplete_reader_503_is_not_called_unreachable(monkeypatch, tmp_path):
+    from app import omr
+
+    said = "The handwriting reader on the ROG is incomplete (/home/x/handwritten/readers/h-1)."
+    body = json.dumps({"detail": said}).encode()
+    monkeypatch.setattr(rog_client, "_base_url", lambda: "http://rog.test")
+    monkeypatch.setattr(rog_client, "_request", lambda *a, **k: (503, {}, body))
+    with pytest.raises(omr.OmrError) as caught:
+        omr.scan_to_musicxml(_handwritten_scan(tmp_path), handwritten=True)
+    assert str(caught.value) == said
+
+
+def test_handwritten_job_error_keeps_the_workers_sentence(monkeypatch, tmp_path):
+    from app import omr
+
+    job = json.dumps({"status": "error", "code": 422, "error": "No staff found on this picture."}).encode()
+
+    def request(url, tok, method, path, **kw):
+        return (202, {}, b'{"id": "j1"}') if method == "POST" else (200, {}, job)
+
+    monkeypatch.setattr(rog_client, "_base_url", lambda: "http://rog.test")
+    monkeypatch.setattr(rog_client, "_request", request)
+    with pytest.raises(omr.OmrError) as caught:
+        omr.scan_to_musicxml(_handwritten_scan(tmp_path), handwritten=True)
+    assert str(caught.value) == "No staff found on this picture."
+
+
+def test_printed_refusals_keep_their_messages(monkeypatch, tmp_path):
+    from app import omr
+
+    monkeypatch.setattr(rog_client, "configured", lambda: True)
+    monkeypatch.setattr(
+        rog_client, "omr_and_annotate", lambda *a, **k: (_ for _ in ()).throw(rog_client.RogError("ROG OMR failed (HTTP 422: No staffs found)", detail="No staffs found"))
+    )
+    with pytest.raises(omr.OmrError, match="ROG GPU OMR could not read this scan: ROG OMR failed"):
+        omr.scan_to_musicxml(_handwritten_scan(tmp_path))

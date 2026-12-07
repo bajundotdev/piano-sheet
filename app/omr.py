@@ -19,7 +19,13 @@ _INIT_ANNOTATE_SCANS = ANNOTATE_SCANS
 
 
 class OmrError(RuntimeError):
-    pass
+    def __init__(self, message: str = "", no_staff: bool = False) -> None:
+        super().__init__(message)
+        self.no_staff = no_staff
+
+
+def _says_no_staff(text: str) -> bool:
+    return "No staffs found" in text or "Found 0 staffs" in text
 
 
 def _homr() -> str | None:
@@ -63,12 +69,35 @@ def _should_annotate() -> bool:
     return bool(config.ANNOTATE_SCANS)
 
 
-def scan_to_musicxml(scan: Path, progress: Callable[[str, int, int], None] | None = None) -> Path:
-    """Write <stem>.musicxml next to the input scan (PDF pages merged into one file)."""
+def scan_to_musicxml(
+    scan: Path, progress: Callable[[str, int, int], None] | None = None, handwritten: bool = False
+) -> tuple[Path, str | None]:
+    """Write <stem>.musicxml next to the input scan (PDF pages merged into one file).
+
+    Returns the file and the name of the reader that read handwriting (None for printed music).
+    Handwriting is read only on the ROG, so it has no local fallback.
+    """
     resolved = scan.resolve()
     out = resolved.with_suffix(".musicxml")
 
     rc = _rog_client()
+    if handwritten:
+        unreachable = OmrError("Handwritten music is read on the ROG, which couldn't be reached. Try again when it's on.")
+        if rc is None or not rc.configured():
+            raise unreachable
+        try:
+            xml_bytes, summary = rc.omr_and_annotate(resolved, progress, route="handwritten")
+        except Exception as exc:
+            said = getattr(exc, "detail", None)  # the worker's own plain sentence, e.g. "No staff found on this picture."
+            if said:
+                raise OmrError(said) from exc
+            if isinstance(exc, RogUnavailableError):
+                raise unreachable from exc
+            raise OmrError(f"ROG GPU OMR could not read this scan: {exc}") from exc
+        _write_bytes_atomic(out, xml_bytes)
+        reader = summary.get("reader")
+        return out, str(reader) if reader else None
+
     if rc is not None and rc.configured():
         try:
             xml_bytes, _summary = rc.omr_and_annotate(resolved, progress)
@@ -77,10 +106,10 @@ def scan_to_musicxml(scan: Path, progress: Callable[[str, int, int], None] | Non
                 raise OmrError(f"The ROG laptop couldn't be reached, so this scan wasn't read. {exc}") from exc
             log.warning("ROG worker unavailable (%s); reading %s with the local homr", exc, resolved.name)
         except Exception as exc:
-            raise OmrError(f"ROG GPU OMR could not read this scan: {exc}") from exc
+            raise OmrError(f"ROG GPU OMR could not read this scan: {exc}", no_staff=_says_no_staff(str(exc))) from exc
         else:
             _write_bytes_atomic(out, xml_bytes)
-            return out
+            return out, None
 
     exe = _homr()
     if exe is None:
@@ -93,11 +122,11 @@ def scan_to_musicxml(scan: Path, progress: Callable[[str, int, int], None] | Non
         raise OmrError(f"homr took longer than {OMR_TIMEOUT_S}s and was stopped.") from exc
     if proc.returncode != 0 or not out.exists():
         tail = (proc.stderr or proc.stdout).strip().splitlines()[-6:]
-        raise OmrError("homr could not read this scan. " + " ".join(tail))
+        raise OmrError("homr could not read this scan. " + " ".join(tail), no_staff=_says_no_staff(" ".join(tail)))
 
     if _should_annotate():
         try:
             enrich_scan_musicxml(resolved, out)
         except Exception as exc:
             log.warning("Scan annotation enrichment skipped for %s: %s", resolved.name, exc)
-    return out
+    return out, None

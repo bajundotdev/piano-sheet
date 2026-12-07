@@ -10,8 +10,10 @@ import { icon } from "../core/icons";
 import { route } from "../core/router";
 import { hidePrint, printWanted, showPrint, togglePrint } from "./printed";
 import { state } from "../core/state";
+import { askMeter } from "../core/dialogs";
+import { initGuesses } from "./guesses";
 import { noteIcon, restIcon } from "./valueicons";
-import type { ScoreInfo, ScoreMeta } from "../services/types";
+import type { Guess, ScoreInfo, ScoreMeta } from "../services/types";
 
 interface EditState {
   undo: number;
@@ -29,6 +31,8 @@ interface Hooks {
   hear: (pitch: number, staff: number) => void;
   seek: (ms: number) => void;
   checks: () => void;
+  /** The facts under the title, from the info. */
+  facts: () => void;
   plainPitch: () => void;
 }
 
@@ -143,6 +147,30 @@ function take(s: EditState): void {
   counts = { undo: s.undo, redo: s.redo };
   state.info = { ...(state.info ?? {}), checkBars: s.checkBars };
   hooks.checks();
+  void refreshGuesses();
+}
+
+/** The reader's guesses come with the info, and note ids exist once the editor is open: ask again after every change. */
+async function refreshGuesses(): Promise<void> {
+  const id = state.id;
+  if (!on || !id || !state.info?.guesses) return;
+  const info = await api<ScoreInfo>(`/api/scores/${id}/info`).catch(() => null);
+  if (!info || !on || id !== state.id) return;
+  state.info = { ...(state.info ?? {}), guesses: info.guesses ?? [], time: info.time, measures: info.measures };
+  hooks.checks();
+  hooks.facts();
+}
+
+/** The time signature of a guessed bar, asked for and set. */
+async function setMeter(g: Guess): Promise<void> {
+  const answer = await askMeter(g.bar);
+  if (!answer) return;
+  void queue(async () => {
+    const id = state.id;
+    if (!on || !id) return;
+    const s = await postJson<EditState>(`/api/scores/${id}/edit/meter`, { bar: g.index, ...answer });
+    if (id === state.id) await took(s, false);
+  });
 }
 
 // ---------- making a change ----------
@@ -829,6 +857,15 @@ function buildBar(): void {
 }
 
 export function initEdit(h_: Hooks): void {
+  initGuesses({
+    editing: () => on,
+    select: (id) => select(id),
+    makeType: (id, type) => {
+      select(id);
+      change("type", type);
+    },
+    setMeter: (g) => void setMeter(g),
+  });
   hooks = h_;
   buildBar();
   el.editBtn.addEventListener("click", () => void start());

@@ -2,6 +2,7 @@
 
 import io
 import re
+import xml.etree.ElementTree as ET
 
 import mido
 import pytest
@@ -529,11 +530,11 @@ def _await_scan(client, scan_id):
 
 
 def test_scan_runs_in_the_background_and_becomes_a_score(client, monkeypatch):
-    def read(src, progress=None):
+    def read(src, progress=None, handwritten=False):
         progress("reading", 2, 3)
         out = src.with_suffix(".musicxml")
         main.abc.to_musicxml(main.SAMPLES_DIR / "ode-to-joy-satb.abc", out)
-        return out
+        return out, None
 
     monkeypatch.setattr(main.omr, "scan_to_musicxml", read)
     r = client.post("/api/scans", files={"file": ("page.pdf", b"%PDF", "application/pdf")})
@@ -547,7 +548,7 @@ def test_scan_runs_in_the_background_and_becomes_a_score(client, monkeypatch):
 
 
 def test_failed_scan_is_reported_and_logged(client, monkeypatch, caplog):
-    def read(src, progress=None):
+    def read(src, progress=None, handwritten=False):
         raise main.omr.OmrError("The ROG laptop couldn't be reached")
 
     monkeypatch.setattr(main.omr, "scan_to_musicxml", read)
@@ -567,10 +568,10 @@ def _scan_upload(client, key=None):
     return client.post("/api/scans", files={"file": ("p.png", b"png", "image/png")}, headers=headers)
 
 
-def _fake_read(src, progress=None):
+def _fake_read(src, progress=None, handwritten=False):
     out = src.with_suffix(".musicxml")
     main.abc.to_musicxml(main.SAMPLES_DIR / "ode-to-joy-satb.abc", out)
-    return out
+    return out, ("h-1" if handwritten else None)
 
 
 def test_scan_percent_rises_with_the_pages():
@@ -584,7 +585,7 @@ def test_running_scans_are_listed_so_a_refreshed_page_finds_them(client, monkeyp
 
     release = threading.Event()
 
-    def read(src, progress=None):
+    def read(src, progress=None, handwritten=False):
         progress("reading", 5, 10)
         assert release.wait(10)
         return _fake_read(src)
@@ -610,7 +611,7 @@ def test_sending_an_upload_again_returns_the_same_scan(client, monkeypatch):
     import uuid
 
     reads = []
-    monkeypatch.setattr(main.omr, "scan_to_musicxml", lambda src, progress=None: (reads.append(1), _fake_read(src))[1])
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", lambda src, progress=None, handwritten=False: (reads.append(1), _fake_read(src))[1])
     key = uuid.uuid4().hex
     first = _scan_upload(client, key).json()
     job = _await_scan(client, first["id"])
@@ -656,7 +657,7 @@ def test_scores_from_before_the_date_was_recorded_are_listed(client):
     assert _saved(client, meta["id"])["created"].startswith("20")
 
 
-def _failing_read(src, progress=None):
+def _failing_read(src, progress=None, handwritten=False):
     raise main.omr.OmrError("The ROG laptop couldn't be reached")
 
 
@@ -688,7 +689,7 @@ def test_reading_again_twice_starts_one_reading(client, monkeypatch):
     score_id = _await_scan(client, _scan_upload(client).json()["id"])["scoreId"]
     release, reads = threading.Event(), []
 
-    def read(src, progress=None):
+    def read(src, progress=None, handwritten=False):
         reads.append(1)
         assert release.wait(10)
         return _fake_read(src)
@@ -760,7 +761,7 @@ def test_a_scan_being_read_can_be_renamed_but_not_deleted(client, monkeypatch):
 
     release, started = threading.Event(), threading.Event()
 
-    def read(src, progress=None):
+    def read(src, progress=None, handwritten=False):
         started.set()
         assert release.wait(10)
         return _fake_read(src)
@@ -781,15 +782,95 @@ def test_a_scan_being_read_can_be_renamed_but_not_deleted(client, monkeypatch):
 
 
 def test_a_scan_lists_the_bars_that_do_not_add_up(client, monkeypatch, satb_id):
-    def read(src, progress=None):
-        out = _fake_read(src)
+    def read(src, progress=None, handwritten=False):
+        out, reader = _fake_read(src)
         xml = out.read_text()
         at = xml.index("<duration>", xml.index('<measure', xml.index("<measure") + 1))
         out.write_text(xml[:at] + "<duration>99" + xml[xml.index("</duration>", at) :])
-        return out
+        return out, reader
 
     monkeypatch.setattr(main.omr, "scan_to_musicxml", read)
     score_id = _await_scan(client, _scan_upload(client).json()["id"])["score"]["id"]
     bars = client.get(f"/api/scores/{score_id}/info").json()["checkBars"]
     assert [b["index"] for b in bars] == [1] and bars[0]["parts"][0]["part"] == 1
     assert "checkBars" not in client.get(f"/api/scores/{satb_id}/info").json(), "only scans are checked"
+
+
+def _spy_read(monkeypatch):
+    seen = []
+
+    def read(src, progress=None, handwritten=False):
+        seen.append(handwritten)
+        return _fake_read(src, progress, handwritten)
+
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", read)
+    return seen
+
+
+def test_upload_as_handwriting_reads_with_the_handwriting_route(client, monkeypatch):
+    seen = _spy_read(monkeypatch)
+    r = client.post("/api/scans", files={"file": ("p.png", b"png", "image/png")}, data={"kind": "handwritten"})
+    assert r.status_code == 202
+    job = _await_scan(client, r.json()["id"])
+    assert job["status"] == "done", job
+    assert seen == [True]
+    assert job["score"]["handwritten"] is True and job["score"]["reader"] == "h-1"
+    plain = _await_scan(client, _scan_upload(client).json()["id"])
+    assert seen == [True, False] and "reader" not in plain["score"] and "handwritten" not in plain["score"]
+    assert client.post("/api/scans", files={"file": ("p.png", b"png", "image/png")}, data={"kind": "x"}).status_code == 422
+
+
+def test_read_again_as_handwriting(client, monkeypatch):
+    monkeypatch.setattr(main.omr, "scan_to_musicxml", _failing_read)
+    score_id = _await_scan(client, _scan_upload(client).json()["id"])["scoreId"]
+    seen = _spy_read(monkeypatch)
+    again = client.post(f"/api/scores/{score_id}/read", json={"handwritten": True})
+    assert again.status_code == 202
+    done = _await_scan(client, again.json()["id"])
+    assert done["status"] == "done", done
+    assert seen == [True]
+    assert done["score"]["handwritten"] is True and done["score"]["reader"] == "h-1"
+
+
+def test_score_info_names_the_reader(client, monkeypatch):
+    _spy_read(monkeypatch)
+    hw = client.post("/api/scans", files={"file": ("p.png", b"png", "image/png")}, data={"kind": "handwritten"}).json()
+    hw_id = _await_scan(client, hw["id"])["score"]["id"]
+    assert client.get(f"/api/scores/{hw_id}/info").json()["reader"] == "h-1"
+    printed_id = _await_scan(client, _scan_upload(client).json()["id"])["score"]["id"]
+    assert "reader" not in client.get(f"/api/scores/{printed_id}/info").json()
+
+
+def test_printed_scan_without_staff_says_no_staff(client, monkeypatch, tmp_path):
+    import subprocess
+
+    monkeypatch.setattr(main.omr, "_rog_client", lambda: None)
+    monkeypatch.setattr(main.omr, "_homr", lambda: "/usr/bin/homr")
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="RuntimeError: No staffs found")
+    )
+    job = _await_scan(client, _scan_upload(client).json()["id"])
+    assert job["status"] == "error" and job["noStaff"] is True
+    monkeypatch.setattr(main.omr, "_homr", lambda: None)
+    other = _await_scan(client, _scan_upload(client).json()["id"])
+    assert other["status"] == "error" and "noStaff" not in other
+
+
+def test_meter_edit_can_be_undone(client):
+    xml = ET.tostring(
+        ET.fromstring(
+            '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>V</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>'
+            "<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><type>whole</type></note></measure>"
+            "</part></score-partwise>"
+        )
+    )
+    sid = client.post("/api/scores/upload", files={"file": ("m.musicxml", xml, "application/xml")}).json()["id"]
+    client.post(f"/api/scores/{sid}/edit")
+    r = client.post(f"/api/scores/{sid}/edit/meter", json={"bar": 0, "beats": 3, "beatType": 4})
+    assert r.status_code == 200 and r.json()["undo"] == 1
+    src = main.SCORES_DIR / sid / "source.musicxml"
+    assert "<beats>3</beats>" in src.read_text()
+    assert client.post(f"/api/scores/{sid}/edit/meter", json={"bar": 0, "beats": 17, "beatType": 7}).status_code == 422
+    assert client.post(f"/api/scores/{sid}/edit/undo").json()["undo"] == 0
+    assert "<beats>4</beats>" in src.read_text()

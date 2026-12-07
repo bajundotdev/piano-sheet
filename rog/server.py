@@ -348,23 +348,20 @@ def _page_count(scan_path: Path) -> int:
         return 1
 
 
-def _run_homr(scan_path: Path, progress: Progress | None = None) -> Path:
-    exe = _homr_executable()
-    if exe is None:
-        raise HTTPException(503, "homr is not installed on the ROG AI worker.")
-    pages = _page_count(scan_path)
-    timeout_s = _omr_timeout_s(pages)
-    out = scan_path.with_suffix(".musicxml")
+def _run_process(
+    argv: list[str], cwd: Path, timeout_s: int, pages: int, progress: Progress | None, done: Path
+) -> tuple[int, list[str], bool, int]:
+    """Run a reader to the end; returns (exit code, last output lines, timed out, last page reached)."""
     tail: deque[str] = deque(maxlen=12)
     timed_out = threading.Event()
-    # Own process group: a timeout must also end anything homr started, or reading its output never finishes.
+    # Own process group: a timeout must also end anything the reader started, or reading its output never finishes.
     proc = subprocess.Popen(
-        [exe, str(scan_path)],
+        argv,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         errors="replace",
-        cwd=scan_path.parent,
+        cwd=cwd,
         start_new_session=True,
     )
 
@@ -397,12 +394,75 @@ def _run_homr(scan_path: Path, progress: Progress | None = None) -> Path:
         if proc.poll() is None:
             kill()
             proc.wait()
+    return proc.returncode, list(tail), timed_out.is_set() and not done.is_file(), page
 
-    if timed_out.is_set() and not out.is_file():
+
+def _run_homr(scan_path: Path, progress: Progress | None = None) -> Path:
+    exe = _homr_executable()
+    if exe is None:
+        raise HTTPException(503, "homr is not installed on the ROG AI worker.")
+    pages = _page_count(scan_path)
+    timeout_s = _omr_timeout_s(pages)
+    out = scan_path.with_suffix(".musicxml")
+    code, tail, timed_out, page = _run_process([exe, str(scan_path)], scan_path.parent, timeout_s, pages, progress, out)
+    if timed_out:
         raise HTTPException(504, f"homr took longer than {timeout_s}s for {pages} page(s); it stopped at page {page}.")
-    if proc.returncode != 0 or not out.is_file():
-        raise HTTPException(422, f"homr could not read this scan. {' '.join(list(tail)[-6:])}".strip())
+    if code != 0 or not out.is_file():
+        raise HTTPException(422, f"homr could not read this scan. {' '.join(tail[-6:])}".strip())
     return out
+
+
+# ---------- Handwritten music ----------
+
+STOCK_READER = "stock-617"
+
+
+def _handwritten_reader() -> Path | None:
+    """The trained handwriting reader to use, or None to read with homr's stock one."""
+    raw = os.environ.get("HANDWRITTEN_READER", "").strip()
+    path = Path(raw) if raw else Path.home() / "handwritten" / "readers" / "current"
+    return path if path.exists() else None
+
+
+def _handwritten_command() -> list[str]:
+    """The worker's own Python, so it runs the homr the worker has installed."""
+    return [sys.executable, "-m", "homr.handwritten"]
+
+
+def _render_pdf_page(pdf_path: Path) -> Path:
+    from homr.pdf_utils import render_pdf_to_image  # type: ignore[import-not-found]
+
+    return Path(render_pdf_to_image(str(pdf_path), dpi=300)[0])
+
+
+def _run_handwritten(scan_path: Path, progress: Progress | None = None) -> tuple[Path, str]:
+    """Read one handwritten page; returns the MusicXML and the name of the reader that read it."""
+    if scan_path.suffix.lower() == ".pdf":
+        pages = _page_count(scan_path)
+        if pages != 1:
+            raise HTTPException(422, f"Handwritten PDFs are read one page at a time. This one has {pages} pages.")
+        scan_path = _render_pdf_page(scan_path)
+    reader = _handwritten_reader()
+    argv = [*_handwritten_command(), str(scan_path)]
+    if reader is not None:
+        argv += ["--reader", str(reader)]
+    out = scan_path.with_suffix(".musicxml")
+    code, tail, timed_out, _page = _run_process(argv, scan_path.parent, _omr_timeout_s(1), 1, progress, out)
+    if timed_out:
+        raise HTTPException(504, f"The handwriting reader took longer than {_omr_timeout_s(1)}s and was stopped.")
+    text = "\n".join(tail)
+    if code == 2 and "No reader at" in text:
+        raise HTTPException(503, f"The handwriting reader on the ROG is incomplete ({reader}).")
+    if code == 2 and "No staff found" in text:
+        raise HTTPException(422, "No staff found on this picture.")
+    if code != 0 or not out.is_file():
+        raise HTTPException(422, f"The handwriting reader could not read this picture. {' '.join(tail[-6:])}".strip())
+    name = STOCK_READER
+    try:
+        name = str(json.loads(scan_path.with_suffix(".staves.json").read_text("utf-8")).get("reader") or STOCK_READER)
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out, name
 
 
 def _normalize_piano_programs(xml_path: Path) -> None:
@@ -960,6 +1020,32 @@ def _read_scan(stem: str, ext: str, scan_bytes: bytes, progress: Progress | None
     }
 
 
+def _read_handwritten(stem: str, ext: str, scan_bytes: bytes, progress: Progress | None = None) -> dict[str, Any]:
+    t0 = time.perf_counter()
+    gpu_info = _probe_gpu()
+    with tempfile.TemporaryDirectory(prefix="rog-hw-") as tmp_dir:
+        scan_path = Path(tmp_dir) / f"source{ext}"
+        scan_path.write_bytes(scan_bytes)
+        xml_path, reader = _run_handwritten(scan_path, progress)
+        _normalize_piano_programs(xml_path)
+        xml_bytes = xml_path.read_bytes()
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    log.info("read handwritten %s%s with %s in %.1f s", stem, ext, reader, elapsed_ms / 1000.0)
+    return {
+        "filename": f"{stem}.musicxml",
+        "musicxml": xml_bytes.decode("utf-8", errors="replace"),
+        "musicxml_b64": base64.b64encode(xml_bytes).decode("ascii"),
+        "summary": {
+            "gpu": gpu_info["gpu"],
+            "cuda": gpu_info["cuda"],
+            "elapsedMs": elapsed_ms,
+            "pages": 1,
+            "reader": reader,
+        },
+    }
+
+
 _gpu_lock = threading.Lock()  # one scan at a time: the models would not fit the GPU twice
 
 
@@ -976,7 +1062,7 @@ _jobs: dict[str, dict[str, Any]] = {}
 _jobs_lock = threading.Lock()
 
 
-def _run_job(job_id: str, scan: tuple[str, str, bytes]) -> None:
+def _run_job(job_id: str, scan: tuple[str, str, bytes], handwritten: bool = False) -> None:
     def update(**kw: Any) -> None:
         with _jobs_lock:
             _jobs[job_id].update(kw, updated=time.monotonic())
@@ -984,7 +1070,8 @@ def _run_job(job_id: str, scan: tuple[str, str, bytes]) -> None:
     try:
         with _gpu_lock:
             update(status="running", stage="starting")
-            result = _read_scan(*scan, lambda stage, page, pages: update(stage=stage, page=page, pages=pages))
+            read = _read_handwritten if handwritten else _read_scan
+            result = read(*scan, lambda stage, page, pages: update(stage=stage, page=page, pages=pages))
         update(status="done", result=result)
     except HTTPException as exc:
         log.warning("scan job %s failed: %s", job_id, exc.detail)
@@ -996,8 +1083,17 @@ def _run_job(job_id: str, scan: tuple[str, str, bytes]) -> None:
 
 @app.post("/v1/omr/jobs", status_code=202)
 def start_omr_job(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
-    scan = _receive_scan(file)
-    digest = hashlib.sha256(scan[1].encode() + scan[2]).hexdigest()
+    return _start_job(_receive_scan(file), handwritten=False)
+
+
+@app.post("/v1/handwritten/jobs", status_code=202)
+def start_handwritten_job(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+    return _start_job(_receive_scan(file), handwritten=True)
+
+
+def _start_job(scan: tuple[str, str, bytes], handwritten: bool) -> dict[str, Any]:
+    kind = b"handwritten:" if handwritten else b"printed:"
+    digest = hashlib.sha256(kind + scan[1].encode() + scan[2]).hexdigest()
     job_id = uuid.uuid4().hex
     now = time.monotonic()
     with _jobs_lock:
@@ -1016,7 +1112,7 @@ def start_omr_job(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
             "digest": digest,
             "updated": now,
         }
-    threading.Thread(target=_run_job, args=(job_id, scan), daemon=True, name=f"omr-{job_id[:8]}").start()
+    threading.Thread(target=_run_job, args=(job_id, scan, handwritten), daemon=True, name=f"omr-{job_id[:8]}").start()
     return {"id": job_id, "status": "queued"}
 
 

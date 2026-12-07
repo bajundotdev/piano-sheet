@@ -232,8 +232,8 @@ wheels = [
 
 [[package]]
 name = "homr"
-version = "0.7.1.post108+97d0b9c"
-source = { git = "https://github.com/bajundotdev/homr?rev=97d0b9c#97d0b9c2b8c010836384654bdab19dce559b26d8" }
+version = "0.7.1.post113+c9136c6"
+source = { git = "https://github.com/bajundotdev/homr?rev=c9136c6#c9136c61ceedef27b496b8ce7e320f2562c1b50c" }
 dependencies = [
     { name = "numpy" },
     { name = "opencv-python-headless" },
@@ -909,7 +909,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.162,<1" },
-    { name = "homr", extras = ["cpu"], marker = "extra == 'omr'", git = "https://github.com/bajundotdev/homr?rev=97d0b9c" },
+    { name = "homr", extras = ["cpu"], marker = "extra == 'omr'", git = "https://github.com/bajundotdev/homr?rev=c9136c6" },
     { name = "mido", specifier = ">=1.3" },
     { name = "music21", specifier = ">=10.5,<11" },
     { name = "opencv-python-headless", specifier = ">=5.1" },

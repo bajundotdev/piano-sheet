@@ -106,3 +106,19 @@ def test_an_unread_page_counts_all_its_notes_as_missed(tmp_path: Path) -> None:
     text = (run / "report.md").read_text(encoding="utf-8")
     assert "1 of 2 pages read" in text
     assert "Pages not read (counted as all notes missed): h1-02-b" in text
+
+
+def test_h1_report_counts_stem_flags(tmp_path: Path) -> None:
+    pages = tmp_path / "h1" / "pages"
+    stemless = {"kind": "freeform", "staves": 1, "blocks": 1, "mistakes": ["notes without stems"]}
+    plain = {"kind": "freeform", "staves": 1, "blocks": 1, "mistakes": []}
+    _page(pages, "h1-01-scale", stemless)
+    _page(pages, "h1-02-melody", plain)
+    run = _run(tmp_path, ["h1-01-scale", "h1-02-melody"])
+    reading = run / "h1-01-scale.musicxml"
+    reading.write_text(reading.read_text(encoding="utf-8").replace("<note>", "<!-- stem: none --><note>", 1),
+                       encoding="utf-8")
+    report = measure.score(run, pages)
+    assert report["summary"]["stem_flags"] == {"flagged": 1, "stemless_pages": 1, "flagged_without": 0}
+    line = "Stem flags: 1 of 1 pages with stemless notes flagged, 0 pages flagged without any."
+    assert line in (run / "report.md").read_text(encoding="utf-8")

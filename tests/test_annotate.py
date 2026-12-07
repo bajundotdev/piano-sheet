@@ -528,12 +528,12 @@ def test_omr_wiring_annotate_toggle_error_safety_and_rog_offload(
 
     # 1. ANNOTATE_SCANS=True enriches output atomically
     monkeypatch.setattr(config, "ANNOTATE_SCANS", True)
-    out_xml = omr.scan_to_musicxml(scan_png)
+    out_xml, _ = omr.scan_to_musicxml(scan_png)
     assert "Allegro" in out_xml.read_text(encoding="utf-8")
 
     # 2. ANNOTATE_SCANS=False leaves homr output untouched
     monkeypatch.setattr(config, "ANNOTATE_SCANS", False)
-    out_plain = omr.scan_to_musicxml(scan_png)
+    out_plain, _ = omr.scan_to_musicxml(scan_png)
     assert "Allegro" not in out_plain.read_text(encoding="utf-8")
 
     # 3. Unexpected exception inside enrich_scan_musicxml never breaks scan import
@@ -543,18 +543,18 @@ def test_omr_wiring_annotate_toggle_error_safety_and_rog_offload(
         raise RuntimeError("unexpected OCR glitch")
 
     monkeypatch.setattr(omr, "enrich_scan_musicxml", boom)
-    out_safe = omr.scan_to_musicxml(scan_png)
+    out_safe, _ = omr.scan_to_musicxml(scan_png)
     assert out_safe.is_file()
 
     # 4. When ROG GPU worker is configured, omr.available() is True and scan_to_musicxml offloads to ROG
     monkeypatch.setattr(omr, "_homr", lambda: None)
     fake_rog = types.SimpleNamespace(
         configured=lambda: True,
-        omr_and_annotate=lambda p, progress=None: (b"<score-partwise version='4.0'><part id='P1'/></score-partwise>", {"gpu": "RTX"}),
+        omr_and_annotate=lambda p, progress=None, route="omr": (b"<score-partwise version='4.0'><part id='P1'/></score-partwise>", {"gpu": "RTX"}),
     )
     monkeypatch.setattr(omr, "_rog_client", lambda: fake_rog)
     assert omr.available() is True
-    rog_out = omr.scan_to_musicxml(scan_png)
+    rog_out, _ = omr.scan_to_musicxml(scan_png)
     assert "score-partwise" in rog_out.read_text(encoding="utf-8")
 
 

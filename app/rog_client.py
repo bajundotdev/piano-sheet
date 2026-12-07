@@ -15,7 +15,7 @@ import urllib.parse
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 DEFAULT_CONNECT_TIMEOUT_S = 1.5
 DEFAULT_OMR_TIMEOUT_S = 90.0
@@ -31,7 +31,14 @@ Progress = Callable[[str, int, int], None]  # stage, page, pages
 
 
 class RogError(RuntimeError):
-    """Error returned by or while communicating with the ROG GPU AI worker."""
+    """Error returned by or while communicating with the ROG GPU AI worker.
+
+    `detail` is the worker's own plain sentence when it sent one (None otherwise).
+    """
+
+    def __init__(self, message: str = "", detail: str | None = None) -> None:
+        super().__init__(message)
+        self.detail = detail
 
 
 class RogJobLostError(RogError):
@@ -316,6 +323,16 @@ def _request(
     raise RogUnavailableError(f"ROG AI worker unreachable at {url}")
 
 
+def _plain_detail(raw: bytes) -> str | None:
+    """The worker's own `detail` sentence from a JSON error body, if there is one."""
+    try:
+        obj = json.loads(raw.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+    detail = obj.get("detail") if isinstance(obj, dict) else None
+    return detail if isinstance(detail, str) and detail.strip() else None
+
+
 def _extract_error_detail(status_code: int, raw: bytes) -> str:
     text = raw.decode("utf-8", errors="replace").strip()
     if text:
@@ -495,7 +512,8 @@ def _wait_for_job(url: str, tok: str, started: bytes, progress: Progress | None)
             if state == "done" and isinstance(job.get("result"), dict):
                 return _omr_result(job["result"])
             if state == "error":
-                raise RogError(f"ROG OMR failed ({job.get('error') or 'unknown error'})")
+                said = job.get("error")
+                raise RogError(f"ROG OMR failed ({said or 'unknown error'})", detail=said if isinstance(said, str) and said.strip() else None)
             if progress:
                 progress(str(job.get("stage") or "reading"), int(job.get("page") or 0), int(job.get("pages") or 0))
         elif now - last_seen > JOB_LOST_S:
@@ -505,8 +523,13 @@ def _wait_for_job(url: str, tok: str, started: bytes, progress: Progress | None)
         time.sleep(JOB_POLL_S)
 
 
-def omr_and_annotate(scan: Path, progress: Progress | None = None) -> tuple[bytes, dict[str, Any]]:
-    """Send a PNG/JPG/PDF scan to POST {ROG_AI_URL}/v1/omr and return (musicxml_bytes, summary)."""
+def omr_and_annotate(
+    scan: Path, progress: Progress | None = None, route: Literal["omr", "handwritten"] = "omr"
+) -> tuple[bytes, dict[str, Any]]:
+    """Send a PNG/JPG/PDF scan to POST {ROG_AI_URL}/v1/{route}/jobs and return (musicxml_bytes, summary).
+
+    Only the printed route ("omr") falls back to the old synchronous /v1/omr on a worker without scan jobs.
+    """
     url = _base_url()
     if not url:
         raise RogUnavailableError("ROG_AI_URL is not configured.")
@@ -529,15 +552,15 @@ def omr_and_annotate(scan: Path, progress: Progress | None = None) -> tuple[byte
         return _request(url, tok, "POST", path, body=body, headers=headers, read_timeout=_omr_timeout(), connect_timeout=connect)
 
     try:
-        code, hdrs, raw = post("/v1/omr/jobs")
+        code, hdrs, raw = post(f"/v1/{route}/jobs")
         if code == 202:
             try:
                 return _wait_for_job(url, tok, raw, progress)
             except RogJobLostError:
-                code, hdrs, raw = post("/v1/omr/jobs")  # the worker restarted: send the scan once more
+                code, hdrs, raw = post(f"/v1/{route}/jobs")  # the worker restarted: send the scan once more
                 if code == 202:
                     return _wait_for_job(url, tok, raw, progress)
-        if code in (404, 405):  # a worker from before scan jobs
+        if route == "omr" and code in (404, 405):  # a worker from before scan jobs
             code, hdrs, raw = post("/v1/omr")
     except RogUnavailableError as exc:
         _mark_offline(url, tok, str(exc))
@@ -546,9 +569,9 @@ def omr_and_annotate(scan: Path, progress: Progress | None = None) -> tuple[byte
     if code in (502, 503, 504):
         detail = _extract_error_detail(code, raw)
         _mark_offline(url, tok, detail)
-        raise RogUnavailableError(f"ROG AI worker unavailable ({detail})")
+        raise RogUnavailableError(f"ROG AI worker unavailable ({detail})", detail=_plain_detail(raw))
     if code != 200:
-        raise RogError(f"ROG OMR failed ({_extract_error_detail(code, raw)})")
+        raise RogError(f"ROG OMR failed ({_extract_error_detail(code, raw)})", detail=_plain_detail(raw))
 
     ctype = hdrs.get("content-type", "")
     if "xml" in ctype and not ctype.startswith("application/json"):

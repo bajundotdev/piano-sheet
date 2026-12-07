@@ -53,3 +53,26 @@ export function confirm(title: string, text: string, action: string): Promise<bo
     return [h("p", { class: "text-sm text-ink-soft" }, text), buttons(cancelButton(done, false), yes)];
   }, false);
 }
+
+const BEATS = ["whole", "half", "quarter", "eighth", "16th", "32nd"];
+
+/** A time signature, or null if it was cancelled. `bar` counts from 1. */
+export function askMeter(bar: number): Promise<{ beats: number; beatType: number } | null> {
+  return ask<{ beats: number; beatType: number } | null>("Time signature", (done) => {
+    const beats = h("input", { type: "number", class: "input", min: "1", max: "32", step: "1", value: "4", required: true, autofocus: true });
+    beats.setAttribute("aria-label", "Beats");
+    const beat = h("select", { class: "select" }, ...BEATS.map((name, i) => h("option", { value: String(2 ** i), selected: i === 2 }, name)));
+    beat.setAttribute("aria-label", "Beat");
+    const field = (label: string, input: HTMLElement) => h("label", { class: "block space-y-1.5" }, h("span", { class: "field-label" }, label), input);
+    const form = h(
+      "form", { class: "grid gap-4" },
+      field("Beats", beats), field("Beat", beat), h("p", { class: "text-sm text-ink-soft" }, `From bar ${bar} on.`),
+      buttons(cancelButton(done, null), h("button", { type: "submit", class: "btn btn-primary" }, "Set time signature")),
+    );
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      done({ beats: Number(beats.value), beatType: Number(beat.value) });
+    });
+    return [form];
+  }, null);
+}

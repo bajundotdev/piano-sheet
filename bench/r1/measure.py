@@ -90,6 +90,22 @@ def _unread_page(answer: str) -> dict:
             "rhythm_ned": 100.0, "bars_off": None, "parts": [len(expected), 0]}
 
 
+def _stem_flags(pages: Path, run: Path, names: list[str]) -> dict:
+    """How many H1 pages with stemless notes (source.json mistakes) have a reading carrying a
+    `stem: none` comment, and how many pages without that mistake have one anyway."""
+    stemless = flagged = without = 0
+    for name in names:
+        mistakes = json.loads((pages / name / "source.json").read_text(encoding="utf-8")).get("mistakes", [])
+        reading = run / f"{name}.musicxml"
+        has = reading.exists() and "stem: none" in reading.read_text(encoding="utf-8")
+        if "notes without stems" in mistakes:
+            stemless += 1
+            flagged += has
+        else:
+            without += has
+    return {"flagged": flagged, "stemless_pages": stemless, "flagged_without": without}
+
+
 def score(run: Path, pages: Path) -> dict:
     sys.path.insert(0, str(HERE))
     from build import _bars_add_up
@@ -134,6 +150,8 @@ def score(run: Path, pages: Path) -> dict:
     if drawn := [r for r in rows if "staves" in r]:
         summary["staves"] = sum(r["staves"] for r in drawn)
         summary["staves_found"] = sum(r.get("staves_found", 0) for r in drawn)
+    if drawn:
+        summary["stem_flags"] = _stem_flags(pages, run, [r["page"] for r in drawn])
     meta = json.loads((run / "run.json").read_text(encoding="utf-8")) if (run / "run.json").exists() else {}
     report = {**meta, "summary": summary, "pages": rows}
     (run / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -153,6 +171,10 @@ def _markdown(report: dict) -> str:
     ]
     if s.get("failed_pages"):
         lines[4:4] = [f"Pages not read (counted as all notes missed): {', '.join(s['failed_pages'])}.", ""]
+    if "stem_flags" in s:
+        f = s["stem_flags"]
+        lines[4:4] = [(f"Stem flags: {f['flagged']} of {f['stemless_pages']} pages with stemless notes flagged, "
+                       f"{f['flagged_without']} pages flagged without any."), ""]
     lines += [f"| {g} | {v['pages']} | {v['wrong_or_missed_per_page']} | {v['ned']} |" for g, v in s["by_group"].items()]
     lines += ["", "| Page | Notes | Wrong or missed | Extra | NED % | Pitch % | Rhythm % | Bars off | Parts (answer/read) | s |",
               "|---|---|---|---|---|---|---|---|---|---|"]
