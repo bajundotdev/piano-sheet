@@ -83,3 +83,26 @@ def test_r1_runs_still_score_as_before(tmp_path: Path) -> None:
                                       "note_accuracy", "by_group"}
     assert report["pages"][0]["group"] == "engraved"
     assert "staves_found" not in report["pages"][0]
+
+
+def test_an_unread_page_counts_all_its_notes_as_missed(tmp_path: Path) -> None:
+    pages = tmp_path / "h1" / "pages"
+    source = {"kind": "freeform", "staves": 1, "blocks": 1, "mistakes": []}
+    _page(pages, "h1-01-a", source)
+    _page(pages, "h1-02-b", source)
+    run = _run(tmp_path, ["h1-01-a"])  # h1-02-b has no reading
+    timings = json.loads((run / "timings.json").read_text(encoding="utf-8"))
+    timings["h1-02-b"] = {"seconds": 1.0, "error": "No staff found"}
+    (run / "timings.json").write_text(json.dumps(timings), encoding="utf-8")
+    report = measure.score(run, pages)
+    s = report["summary"]
+    assert (s["read"], s["pages"]) == (1, 2)
+    assert s["note_accuracy"] == 50.0
+    assert s["wrong_or_missed_per_page"] == 4.0
+    assert s["by_group"]["freeform"]["ned"] == 50.0
+    assert s["failed_pages"] == ["h1-02-b"]
+    failed = report["pages"][1]
+    assert failed["notes"] == 8 and failed["wrong_or_missed"] == 8 and failed["ned"] == 100.0
+    text = (run / "report.md").read_text(encoding="utf-8")
+    assert "1 of 2 pages read" in text
+    assert "Pages not read (counted as all notes missed): h1-02-b" in text
