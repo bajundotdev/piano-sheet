@@ -1,6 +1,6 @@
 // A colour of one's own for each staff: on the sheet, the keys and the falling notes. Kept with the score on this device.
 
-import { h } from "../core/dom";
+import { el, h } from "../core/dom";
 import { event } from "../core/signal";
 import { state } from "../core/state";
 import { store } from "../core/store";
@@ -50,4 +50,10 @@ export function colourInput(n: number, name: string): HTMLInputElement {
     else stop();
   });
   return input;
+}
+
+/** Notes the reader guessed are drawn in the guess colour (--color-guess, set apart from the bar checks and the parts). */
+export function markGuessed(ids: string[]): void {
+  for (const n of el.score.querySelectorAll(".guessed")) n.classList.remove("guessed");
+  for (const id of ids) el.score.querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.add("guessed");
 }

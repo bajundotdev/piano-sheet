@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if src.suffix.lower() in SCAN_EXT:
             print(f"[1/3] Reading {src.name} with homr…")
-            src = omr.scan_to_musicxml(src)
+            src, _reader = omr.scan_to_musicxml(src)
             print(f"      -> {src}")
 
         if src.suffix.lower() == ".abc" and abc.voice_count(src) > 1:

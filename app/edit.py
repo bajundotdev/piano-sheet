@@ -641,6 +641,13 @@ def apply(root: ET.Element, note_id: str, op: str, value: Any = None) -> str:
     if action is None:
         raise EditError(f"Unknown correction: {op}")
     selected = action(place, value)
+    from . import guesses  # which builds on this module
+
+    if op in ("type", "dot", "rest", "delete"):  # these act on the whole chord
+        for chord_note in place.event.notes:
+            guesses.clear(chord_note)
+    elif op not in ("insert", "tie"):  # those leave the note they start from as it was read
+        guesses.clear(place.note)  # a corrected note is no longer a guess
     bar = place.bar
     show_accidentals(place.part, place.index, bar, place.event.staff)
     if op in ("type", "dot", "rest", "delete", "insert"):
@@ -875,6 +882,45 @@ def reset_bar(root: ET.Element, original: ET.Element, index: int) -> None:
         ends = slurs.outside(part, index)
         measures[index][:] = list(copy)
         slurs.mend(part, ends)
+
+
+def set_meter(root: ET.Element, index: int, beats: int, beat_type: int) -> None:
+    """Give every part the time signature beats/beat_type from bar `index` (0-based) until the next bar that has its own."""
+    from . import guesses  # which builds on this module
+
+    if not 1 <= beats <= 32 or beat_type not in (1, 2, 4, 8, 16, 32):
+        raise EditError("A time signature has 1 to 32 beats of a whole, half, quarter, eighth, 16th or 32nd note.")
+    parts = root.findall("part")
+    if not any(index < len(part.findall("measure")) for part in parts):
+        raise EditError("This bar isn't in the score any more.")
+    for part in parts:
+        measures = part.findall("measure")
+        if index >= len(measures):
+            continue
+        measure = measures[index]
+        times = [t for attributes in measure.findall("attributes") for t in attributes.findall("time")]
+        if not times:
+            attributes = measure.find("attributes")
+            if attributes is None:
+                attributes = ET.Element("attributes")
+                at = sum(1 for child in measure if child.tag == "print")
+                measure.insert(at, attributes)
+            time = ET.Element("time")
+            at = 0
+            for position, child in enumerate(attributes):
+                if child.tag in ("footnote", "level", "divisions", "key"):
+                    at = position + 1
+            attributes.insert(at, time)
+            times = [time]
+        for time in times:
+            guesses.clear(time)
+            for child in [c for c in time if c.tag in ("beats", "beat-type", "interchangeable")]:
+                time.remove(child)
+            time.attrib.pop("symbol", None)
+            first, second = ET.Element("beats"), ET.Element("beat-type")
+            first.text, second.text = str(beats), str(beat_type)
+            time.insert(0, first)
+            time.insert(1, second)
 
 
 def _copy_with_comments(element: ET.Element) -> ET.Element:

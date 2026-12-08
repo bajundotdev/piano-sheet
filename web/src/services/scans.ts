@@ -8,7 +8,10 @@ import { ApiError, api } from "./api";
 import { el, h, setStatus } from "../core/dom";
 import { state } from "../core/state";
 import { libraryChanged, refreshLibrary } from "./library";
+import { type ErrorAction, NO_STAFF, errorAction } from "./scanAction";
 import type { ScoreMeta } from "./types";
+
+export { errorAction };
 
 interface Job {
   id: string;
@@ -22,6 +25,10 @@ interface Job {
   pages: number;
   percent: number;
   error?: string;
+  /** A printed reading found no staff. */
+  noStaff?: boolean;
+  /** Read as handwriting; the server doesn't say, so this tab remembers what it sent. */
+  handwritten?: boolean;
   score?: ScoreMeta;
 }
 
@@ -31,6 +38,7 @@ interface StoredFile {
   file: Blob;
   created: number;
   attempts: number;
+  handwritten?: boolean;
 }
 
 interface Card {
@@ -103,6 +111,8 @@ const failed = new Map<string, { name: string; error: string }>();
 const jobs = new Map<string, Job>();
 const cards = new Map<string, Card>();
 const dismissed = new Set<string>();
+/** Keys of scans sent or read again as handwriting. */
+const handwrittenKeys = new Set<string>();
 /** When each upload last ended: a list fetched just before may not know its job yet. */
 const sentAt = new Map<string, number>();
 let openScore: (meta: ScoreMeta) => Promise<void> = async () => {};
@@ -118,22 +128,27 @@ export function initScans(open: (meta: ScoreMeta) => Promise<void>): void {
   void poll();
 }
 
-export async function addScan(file: File): Promise<void> {
+export async function addScan(file: File, handwritten = false): Promise<void> {
   // Not randomUUID: browsers withhold it on plain http, which is how a tablet reaches the app
   const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
   origin.set(key);
+  if (handwritten) handwrittenKeys.add(key);
   uploads.set(key, { name: file.name, percent: 0 });
   draw();
-  await keepFile({ key, name: file.name, file, created: Date.now(), attempts: 1 });
-  send(key, file.name, file);
+  await keepFile({ key, name: file.name, file, created: Date.now(), attempts: 1, handwritten });
+  send(key, file.name, file, handwritten);
 }
 
 /** A score was renamed or deleted: its job on the strip may have changed or gone. */
 export const refreshScans = (): void => void poll();
 
 /** Read a scan the server kept, without sending the file again. */
-export async function readAgain(scoreId: string): Promise<void> {
-  const job = await api<Job>(`/api/scores/${scoreId}/read`, { method: "POST" });
+export async function readAgain(scoreId: string, handwritten = false): Promise<void> {
+  const job = await api<Job>(`/api/scores/${scoreId}/read`, {
+    method: "POST",
+    ...(handwritten ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ handwritten: true }) } : {}),
+  });
+  if (handwritten) handwrittenKeys.add(job.key);
   for (const [key, j] of jobs) if (j.scoreId === scoreId) jobs.delete(key);
   origin.set(job.key);
   jobs.set(job.key, job);
@@ -142,11 +157,12 @@ export async function readAgain(scoreId: string): Promise<void> {
   setTimeout(() => void poll(), 2 * POLL_MS); // in case a list fetched just before replaced this job
 }
 
-function send(key: string, name: string, file: Blob): void {
+function send(key: string, name: string, file: Blob, handwritten = false): void {
   uploads.set(key, { name, percent: 0 });
   draw();
   const body = new FormData();
   body.append("file", file, name);
+  if (handwritten) body.append("kind", "handwritten");
   const xhr = new XMLHttpRequest(); // fetch can't report upload progress
   xhr.open("POST", "/api/scans");
   xhr.setRequestHeader("X-Upload-Key", key);
@@ -197,7 +213,7 @@ async function poll(): Promise<void> {
     const list = await api<Job[]>("/api/scans");
     offline = false;
     jobs.clear();
-    for (const j of list) if (!dismissed.has(j.key)) jobs.set(j.key, j);
+    for (const j of list) if (!dismissed.has(j.key)) jobs.set(j.key, { ...j, handwritten: j.handwritten || handwrittenKeys.has(j.key) });
     await resume();
     for (const j of jobs.values()) {
       if (j.status === "running") continue;
@@ -229,7 +245,8 @@ async function resume(): Promise<void> {
       await dropFile(f.key);
     } else {
       await keepFile({ ...f, attempts: f.attempts + 1 });
-      send(f.key, f.name, f.file);
+      if (f.handwritten) handwrittenKeys.add(f.key);
+      send(f.key, f.name, f.file, f.handwritten);
     }
   }
 }
@@ -266,7 +283,10 @@ function dismiss(key: string): void {
 
 function stageText(j: Job): string {
   if (j.status === "done") return "Ready";
-  if (j.status === "error") return j.error ?? "This scan couldn't be read.";
+  if (j.status === "error") {
+    if (errorAction(j) === "handwriting") return `${NO_STAFF} If it's handwritten, read it as handwriting.`;
+    return j.error ?? "This scan couldn't be read.";
+  }
   if (offline) return "Waiting for the app…";
   switch (j.stage) {
     case "queued": return "Waiting for another scan";
@@ -290,7 +310,10 @@ function makeCard(key: string): Card {
   open_.addEventListener("click", () => {
     const j = jobs.get(key);
     if (j?.score) void open(j, j.score);
-    else if (j?.status === "error") void readAgain(j.scoreId).catch((e: Error) => setStatus(e.message, "error"));
+    else if (j?.status === "error") {
+      const again = errorAction(j) === "handwriting";
+      void readAgain(j.scoreId, again).catch((e: Error) => setStatus(e.message, "error"));
+    }
   });
   close.addEventListener("click", () => dismiss(key));
   const root = h("li", { class: "scan-card" },
@@ -327,9 +350,11 @@ function draw(): void {
     card.bar.setAttribute("aria-label", `${r.name}: ${r.stage}`);
     card.fill.style.width = `${r.percent}%`;
     card.fill.classList.toggle("done", r.status === "done");
-    const canRetry = r.status === "error" && jobs.has(r.key);
+    const job = jobs.get(r.key);
+    const action: ErrorAction = r.status === "error" && job ? errorAction(job) : null;
+    const canRetry = action !== null;
     card.open.hidden = r.status !== "done" && !canRetry;
-    card.open.textContent = canRetry ? "Try again" : "Open";
+    card.open.textContent = action === "handwriting" ? "Read as handwriting" : canRetry ? "Try again" : "Open";
     card.close.hidden = r.status === "running";
   }
   el.scans.hidden = rows.length === 0;

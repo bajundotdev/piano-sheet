@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qs
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi import Path as Path_
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import abc, access, analysis, barcheck, config, edit, engrave, login, omr, place, printed, silent, staffnames, stems, synth
+from . import abc, access, analysis, barcheck, config, edit, engrave, guesses, login, omr, place, printed, silent, staffnames, stems, synth
 from .config import MAX_UPLOAD_MB, NOTATION_EXT, SAMPLES_DIR, SCAN_EXT, SCORES_DIR, SOUNDFONT, WEB_DIR
 
 log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs app`
@@ -128,7 +128,9 @@ def _write_meta(d: Path, meta: dict[str, Any]) -> None:
     _write_bytes_atomic(d / "meta.json", json.dumps(meta).encode("utf-8"))
 
 
-def _save(name: str, ext: str, data: bytes, origin: str, upload_key: str | None = None) -> dict[str, Any]:
+def _save(
+    name: str, ext: str, data: bytes, origin: str, upload_key: str | None = None, handwritten: bool = False
+) -> dict[str, Any]:
     """Keep a file as a score. A scan is kept before it is read, so a failed reading doesn't cost the upload."""
     score_id = uuid.uuid4().hex
     d = SCORES_DIR / score_id
@@ -147,8 +149,18 @@ def _save(name: str, ext: str, data: bytes, origin: str, upload_key: str | None 
         meta["uploadKey"] = upload_key
     if ext in SCAN_EXT:
         meta.update(origin="omr", scan=src.name, unread=True)
+        if handwritten:
+            meta["handwritten"] = True
     _write_meta(d, meta)
     return meta
+
+
+class _ScanFailed(HTTPException):
+    """A scan that couldn't be read. no_staff: the picture has no staff to read."""
+
+    def __init__(self, detail: str, no_staff: bool = False) -> None:
+        super().__init__(422, detail)
+        self.no_staff = no_staff
 
 
 def _read_scan(score_id: str, progress: Callable[[str, int, int], None] | None = None) -> dict[str, Any]:
@@ -157,14 +169,14 @@ def _read_scan(score_id: str, progress: Callable[[str, int, int], None] | None =
     meta = _meta(d)
     src = d / Path(meta["scan"]).name
     try:
-        xml = omr.scan_to_musicxml(src, progress)
+        xml, reader = omr.scan_to_musicxml(src, progress, bool(meta.get("handwritten", False)))
     except omr.OmrError as exc:
         log.warning(
             "Scan %s%s (%d bytes) could not be read: %s", meta["name"], src.suffix, src.stat().st_size, exc
         )
         with _lock(score_id):
             _write_meta(d, {**_meta(d), "error": str(exc)})
-        raise HTTPException(422, str(exc)) from exc
+        raise _ScanFailed(str(exc), no_staff=exc.no_staff) from exc
     try:
         if changed := silent.mend(xml):
             log.info("Scan %s%s: %d silent bars follow the other parts now", meta["name"], src.suffix, changed)
@@ -175,6 +187,10 @@ def _read_scan(score_id: str, progress: Callable[[str, int, int], None] | None =
         meta.update(format="musicxml", source=xml.name)
         meta.pop("unread", None)
         meta.pop("error", None)
+        if reader:
+            meta["reader"] = reader
+        else:
+            meta.pop("reader", None)
         _write_meta(d, meta)
     return meta
 
@@ -436,7 +452,7 @@ def _run_scan(scan_id: str, score_id: str, name: str) -> None:
         log.info("Scan %s read in %.0f s", name, time.monotonic() - started)
         update(status="done", percent=100.0, score=meta)
     except HTTPException as exc:
-        update(status="error", error=str(exc.detail))
+        update(status="error", error=str(exc.detail), **({"noStaff": True} if getattr(exc, "no_staff", False) else {}))
     except Exception:
         log.exception("Scan %s failed", name)
         update(status="error", error="Reading this scan failed unexpectedly. The app's log has the details.")
@@ -493,8 +509,12 @@ def _launch(scan: dict[str, Any]) -> None:
 def start_scan(
     file: Annotated[UploadFile, File()],
     x_upload_key: Annotated[str | None, Header(pattern=r"^[0-9a-f]{32}$")] = None,
+    kind: Annotated[Literal["handwritten"] | None, Form()] = None,
 ) -> dict[str, Any]:
-    """Start reading a PNG, JPG or PDF. Sending the same X-Upload-Key again returns the scan already started."""
+    """Start reading a PNG, JPG or PDF. Sending the same X-Upload-Key again returns the scan already started.
+
+    kind=handwritten reads it as handwritten music, on the ROG.
+    """
     name, ext, data = _receive(file)
     if ext not in SCAN_EXT:
         raise HTTPException(415, "Only PNG, JPG and PDF files are scans.")
@@ -504,17 +524,33 @@ def start_scan(
         if known is not None:
             return _public_scan(known)
         kept = _kept_upload(key) if x_upload_key else None
-        scan, unread = _start_job(key, kept or _save(name, ext, data, "upload", key))
+        scan, unread = _start_job(key, kept or _save(name, ext, data, "upload", key, kind == "handwritten"))
         answer = _public_scan(scan)
     if unread:
         _launch(answer)
     return answer
 
 
+class ReadAgain(BaseModel):
+    handwritten: bool | None = None
+
+
 @app.post("/api/scores/{score_id}/read", status_code=202)
-def read_again(score_id: str) -> dict[str, Any]:
-    """Read a kept scan that couldn't be read before, without sending the file again."""
+def read_again(score_id: str, body: ReadAgain | None = None) -> dict[str, Any]:
+    """Read a kept scan that couldn't be read before, without sending the file again.
+
+    {"handwritten": true} reads it as handwritten music from now on.
+    """
     d = _score_dir(score_id)
+    if body is not None and body.handwritten is not None:
+        with _lock(score_id):
+            kept = _meta(d)
+            if kept.get("unread"):
+                if body.handwritten:
+                    kept["handwritten"] = True
+                else:
+                    kept.pop("handwritten", None)
+                _write_meta(d, kept)
     with _scans_lock:
         meta = _meta(d)
         if not meta.get("unread"):
@@ -711,6 +747,12 @@ class NewNote(BaseModel):
     rest: bool = False
 
 
+class Meter(BaseModel):
+    bar: int = Field(ge=0, le=100_000)  # the index of the bar, from 0, as in /edit/bar/{index}/reset
+    beats: int = Field(ge=-1_000, le=1_000)  # the range is checked by edit.set_meter, which says what is allowed
+    beatType: int = Field(ge=-1_000, le=1_000)  # noqa: N815 - as the web sends it
+
+
 def _editable(d: Path) -> Path:
     src = _source(d)
     if src.suffix.lower() not in (".musicxml", ".xml"):
@@ -883,6 +925,23 @@ def reset_bar(score_id: str, index: Annotated[int, Path_(ge=0, le=100_000)]) -> 
         return _edit_state(d, src)
 
 
+@app.post("/api/scores/{score_id}/edit/meter")
+def correct_meter(score_id: str, body: Meter) -> dict[str, Any]:
+    """Set the time signature of a bar, and of the bars after it up to the next one that has its own."""
+    with _lock(score_id):
+        d = _score_dir(score_id)
+        src = _editable(d)
+        before = src.read_bytes()
+        root = ET.fromstring(before, edit.parse())  # noqa: S314
+        try:
+            edit.set_meter(root, body.bar, body.beats, body.beatType)
+        except edit.EditError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        _save_edit(d, src, before, ET.tostring(root, encoding="utf-8", xml_declaration=True))
+        _log_edit(d, {"op": "meter", "bar": body.bar, "beats": body.beats, "beatType": body.beatType})
+        return _edit_state(d, src)
+
+
 @app.post("/api/scores/{score_id}/edit/{direction}")
 def undo_or_redo(score_id: str, direction: Literal["undo", "redo"]) -> dict[str, Any]:
     with _lock(score_id):
@@ -962,12 +1021,27 @@ def info(score_id: str, role: Role) -> dict[str, Any]:
         facts = analysis.describe(_notation(d))
         if role == access.ADMIN and _meta(d)["origin"] == "omr":
             facts["checkBars"] = _wrong_bars(_source(d))
+        if reader := _meta(d).get("reader"):
+            facts["reader"] = reader
+        if role == access.ADMIN and _meta(d).get("handwritten"):
+            facts["guesses"] = _guesses(_source(d))
         return facts
     except HTTPException as exc:
         return {"error": exc.detail}
     except Exception as exc:  # music21 raises many exception types for odd input
         log.warning("Score %s couldn't be analysed: %s", score_id, exc)
         return {"error": f"Couldn't analyse this score: {exc}" if role == access.ADMIN else "Couldn't analyse this score."}
+
+
+def _guesses(source: Path) -> list[dict[str, Any]]:
+    """The reader's guesses, from the file the corrections are made in: it carries the note ids."""
+    if source.suffix.lower() not in (".musicxml", ".xml"):
+        return []
+    try:
+        return guesses.find(ET.fromstring(source.read_bytes(), edit.parse()))  # noqa: S314 - the user's own score
+    except (ET.ParseError, ValueError, OSError) as exc:
+        log.warning("The guesses of %s couldn't be listed: %s", source, exc)
+        return []
 
 
 def _wrong_bars(source: Path) -> list[dict[str, Any]]:

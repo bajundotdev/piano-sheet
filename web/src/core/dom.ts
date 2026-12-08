@@ -24,6 +24,7 @@ export const el = {
   drop: byId<HTMLLabelElement>("drop"),
   file: byId<HTMLInputElement>("file"),
   photo: byId<HTMLInputElement>("photo"),
+  handwritten: byId<HTMLInputElement>("handwritten"),
   newAbc: byId<HTMLButtonElement>("new-abc"),
   sampleList: byId<HTMLDivElement>("sample-list"),
 
@@ -84,9 +85,15 @@ export const el = {
   follow: byId<HTMLInputElement>("follow"),
   band: byId<HTMLInputElement>("band"),
 
+  reader: byId<HTMLParagraphElement>("reader"),
   checkBox: byId<HTMLDivElement>("check-box"),
   checkLabel: byId<HTMLParagraphElement>("check-label"),
   checkBars: byId<HTMLUListElement>("check-bars"),
+  guessBox: byId<HTMLDivElement>("guess-box"),
+  guessLabel: byId<HTMLParagraphElement>("guess-label"),
+  guessList: byId<HTMLUListElement>("guess-list"),
+  guessNote: byId<HTMLParagraphElement>("guess-note"),
+  guessAct: byId<HTMLButtonElement>("guess-act"),
   partsEmpty: byId<HTMLParagraphElement>("parts-empty"),
   partsTools: byId<HTMLDivElement>("parts-tools"),
   parts: byId<HTMLUListElement>("parts"),

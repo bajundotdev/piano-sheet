@@ -19,6 +19,8 @@
   --color-warm: #ec9a2e;
   --color-danger: #c2364f;
   --color-ok: #1d8f72;
+  /* Notes the reader guessed: blue, apart from the amber check bands and the violet parts */
+  --color-guess: #0b63c5;
 
   /* Part colours: 1 = violet (soprano / right hand), 2 = amber (alto / left hand), 3 = teal, 4 = rose, p = piano */
   --color-p1: #7c5cd6;
@@ -51,6 +53,7 @@
     --color-accent: #a68bf0;
     --color-accent-strong: #c2adff;
     --color-accent-soft: #2f2747;
+    --color-guess: #6cb2ff;
   }
   @media (any-pointer: coarse) { :root { --touch: 2.75rem; } }
 }

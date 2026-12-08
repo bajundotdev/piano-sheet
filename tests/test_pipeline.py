@@ -61,7 +61,7 @@ def test_omr_resolves_dash_prefixed_scan_path(monkeypatch: pytest.MonkeyPatch, t
     monkeypatch.setattr(subprocess, "run", fake_run)
     scan = tmp_path / "-tricky.png"
     scan.write_bytes(b"png")
-    out = omr.scan_to_musicxml(scan)
+    out, _ = omr.scan_to_musicxml(scan)
     assert out == scan.resolve().with_suffix(".musicxml")
     assert seen_cmd[1].startswith("/"), "resolved absolute path cannot be parsed as a CLI flag"
 

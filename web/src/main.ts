@@ -20,7 +20,7 @@ import { initKeySize } from "./score/keysize";
 import { setLayout } from "./score/layouts";
 import { initPlayer, pause, seekBy, seekTo, setAudio, showMeasure, togglePlay } from "./score/player";
 import { initPrinted } from "./score/printed";
-import { debounce, dimMutedStaves, drawn, hear, initParts, loadInfo, loadScore, render, setExpressive, setTranspose, setZoom } from "./score/score";
+import { debounce, dimMutedStaves, drawn, hear, initParts, loadInfo, loadScore, refreshFacts, render, setExpressive, setTranspose, setZoom } from "./score/score";
 import { postJson } from "./services/api";
 import { checkWorker, describeWorker, loadHealth, status } from "./services/health";
 import { refreshLibrary, renamed } from "./services/library";
@@ -167,6 +167,7 @@ function initCorrecting(): void {
     hear: (pitch, staff) => hear([{ pitch, staff }], 0.7),
     seek: seekTo,
     checks: () => showChecks(seekTo),
+    facts: refreshFacts,
     plainPitch: () => {
       if (state.transpose) setTranspose(0);
     },

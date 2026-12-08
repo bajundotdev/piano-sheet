@@ -5,6 +5,7 @@ import { api, postJson } from "../services/api";
 import { playNotes } from "./audition";
 import { el, h, setStatus, statusIs } from "../core/dom";
 import { activeKeyList, markRange, paintKeys } from "./keyboard";
+import { factsOf } from "./facts";
 import { showChecks } from "./check";
 import { editScoreChanged } from "./edit";
 import { refreshLoop } from "./loop";
@@ -86,6 +87,8 @@ export async function loadInfo(): Promise<void> {
   applyInfo();
 }
 
+export const refreshFacts = (): void => applyInfo();
+
 export function renderAnnotations(): void {
   const list = state.info?.annotations?.filter(Boolean) ?? [];
   if (!list.length) {
@@ -107,19 +110,10 @@ function applyInfo(): void {
     el.title.textContent = info.title;
     document.title = `${info.title} · Piano Sheet`;
   }
-  const facts: string[] = [];
-  if (info.composer) facts.push(info.composer);
-  if (info.key) facts.push(keyAfterTranspose(info.key, state.transpose));
-  if (info.time) facts.push(info.time);
-  if (info.measures) facts.push(`${info.measures} bars`);
-  if (state.meta.origin === "omr") facts.push("read from a scan");
   const markings = info.annotations?.filter(Boolean) ?? [];
-  if (!state.expressive) {
-    facts.push("straight tempo");
-  } else if (markings.length) {
-    const preview = markings.slice(0, 4).join(", ");
-    facts.push(markings.length > 4 ? `${preview} +${markings.length - 4}` : preview);
-  }
+  const facts = factsOf(info, {
+    key: info.key ? keyAfterTranspose(info.key, state.transpose) : null, scan: state.meta.origin === "omr", expressive: state.expressive,
+  });
   el.facts.textContent = facts.join("  ·  ");
   el.facts.title = markings.length && state.expressive
     ? [...facts.slice(0, -1), `Markings: ${markings.join(", ")}`].join("  ·  ")

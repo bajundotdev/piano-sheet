@@ -28,8 +28,8 @@ async function attempt(message: string, task: () => Promise<void>): Promise<bool
 
 export const SCAN = /\.(png|jpe?g|pdf)$/i;
 
-export async function openFile(file: File): Promise<void> {
-  if (SCAN.test(file.name)) return addScan(file);
+export async function openFile(file: File, handwritten = false): Promise<void> {
+  if (SCAN.test(file.name)) return addScan(file, handwritten);
   await attempt(`Opening ${file.name}…`, async () => {
     const body = new FormData();
     body.append("file", file);

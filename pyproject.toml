@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-omr = ["homr[cpu] @ git+https://github.com/bajundotdev/homr@97d0b9c"]
+omr = ["homr[cpu] @ git+https://github.com/bajundotdev/homr@c9136c6"]
 
 [tool.uv]
 package = false

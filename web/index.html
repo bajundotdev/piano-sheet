@@ -189,6 +189,12 @@
               <span class="way-text">Photograph printed sheet music</span>
               <input type="file" id="photo" class="sr-only" accept="image/png,image/jpeg" capture="environment">
             </label>
+            <label class="way" data-admin>
+              <span class="way-icon"><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg></span>
+              <span class="way-name">Handwritten music</span>
+              <span class="way-text">A Freeform sketch or a photo of your manuscript</span>
+              <input type="file" id="handwritten" class="sr-only" accept="image/png,image/jpeg,application/pdf">
+            </label>
             <button type="button" class="way" id="new-abc" data-admin>
               <span class="way-icon"><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg></span>
               <span class="way-name">Write a tune</span>
@@ -282,10 +288,18 @@
           <div class="inspector-body">
             <!-- Parts -->
             <section role="tabpanel" id="panel-parts" aria-labelledby="tab-parts" data-panel="parts" class="space-y-4">
+              <p id="reader" class="text-xs text-ink-soft" data-admin hidden></p>
               <div id="check-box" class="card space-y-2" data-admin hidden>
                 <p class="text-sm font-semibold" id="check-label"></p>
                 <p class="text-xs text-ink-soft">Their notes don't add up to the time signature, so something in them was probably misread. Compare them with the page.</p>
                 <ul id="check-bars" class="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto" aria-labelledby="check-label"></ul>
+              </div>
+              <div id="guess-box" class="card space-y-2" data-admin hidden>
+                <p class="text-sm font-semibold" id="guess-label"></p>
+                <p class="text-xs text-ink-soft">Places where the reader was unsure. Pick one to see it on the sheet; nothing changes until you press a button.</p>
+                <ul id="guess-list" class="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto" aria-labelledby="guess-label"></ul>
+                <p id="guess-note" class="text-sm" role="status" hidden></p>
+                <button type="button" id="guess-act" class="btn btn-primary" hidden></button>
               </div>
               <p id="parts-empty" class="text-sm text-ink-soft">Open a score to colour, mute, solo or re-clef its staves.</p>
               <div id="parts-tools" class="space-y-4" hidden>

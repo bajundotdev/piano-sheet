@@ -7,11 +7,11 @@ import { newTune, openFile, openSample, samples } from "../services/open";
 
 const greeting = (hour: number): string => (hour < 5 ? "Still up" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening");
 
-function takeFiles(input: HTMLInputElement): void {
+function takeFiles(input: HTMLInputElement, handwritten = false): void {
   input.addEventListener("change", () => {
     const f = input.files?.[0];
     input.value = "";
-    if (f) void openFile(f);
+    if (f) void openFile(f, handwritten);
   });
 }
 
@@ -70,6 +70,7 @@ export function initHome(tuneWritten: () => void): void {
   if (isAdmin()) {
     takeFiles(el.file);
     takeFiles(el.photo);
+    takeFiles(el.handwritten, true);
     initDrop();
     el.newAbc.addEventListener("click", async () => {
       if (await newTune()) tuneWritten();

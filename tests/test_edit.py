@@ -345,3 +345,75 @@ def test_bars_that_add_up_again_leave_the_list(client):
     assert [b["bar"] for b in client.post(f"/api/scores/{sid}/edit").json()["checkBars"]] == ["2"]
     r = client.post(f"/api/scores/{sid}/edit/note", json={"note": "b", "op": "type", "value": "quarter"}).json()
     assert r["checkBars"] == [] == barcheck.wrong_bars(main.SCORES_DIR / sid / "source.musicxml")
+
+
+# ---------- time signature ----------
+
+
+def two_parts():
+    def part(pid):
+        bars = "".join(
+            f'<measure number="{i}">'
+            + (
+                "<attributes><divisions>4</divisions><key><fifths>0</fifths></key>"
+                "<time><beats>4</beats><beat-type>4</beat-type><!-- confidence: 0.30 --></time></attributes>"
+                if i == 1
+                else ""
+            )
+            + n(f"{pid}{i}")
+            + "</measure>"
+            for i in (1, 2, 3)
+        )
+        return f'<part id="{pid}">{bars}</part>'
+
+    xml = (
+        '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>A</part-name></score-part>'
+        '<score-part id="P2"><part-name>B</part-name></score-part></part-list>' + part("P1") + part("P2") + "</score-partwise>"
+    )
+    return ET.fromstring(xml, edit.parse())
+
+
+def test_set_meter_changes_every_part_from_that_bar():
+    root = two_parts()
+    edit.set_meter(root, 1, 3, 4)
+    for part in root.findall("part"):
+        assert [edit.meter_at(part, i) for i in range(3)] == [(4, 4), (3, 4), (3, 4)]
+    assert [x.get("id") for x in root.iter("note")] == ["P11", "P12", "P13", "P21", "P22", "P23"]
+
+
+def test_set_meter_stops_at_the_next_time_signature():
+    root = two_parts()
+    edit.set_meter(root, 2, 6, 8)
+    edit.set_meter(root, 1, 3, 4)
+    part = root.find("part")
+    assert [edit.meter_at(part, i) for i in range(3)] == [(4, 4), (3, 4), (6, 8)]
+
+
+def test_set_meter_refuses_an_impossible_meter():
+    root = two_parts()
+    for beats, beat_type in ((17, 7), (33, 4), (0, 4), (4, 3)):
+        with pytest.raises(edit.EditError, match="1 to 32 beats"):
+            edit.set_meter(root, 1, beats, beat_type)
+    assert edit.meter_at(root.find("part"), 1) == (4, 4)
+
+
+def test_set_meter_clears_the_meter_guess():
+    from app import guesses
+
+    root = two_parts()
+    assert [g["reason"] for g in guesses.find(root)].count("meter") == 2
+    edit.set_meter(root, 0, 4, 4)
+    assert [g for g in guesses.find(root) if g["reason"] == "meter"] == []
+
+
+def test_set_meter_rewrites_every_time_of_the_bar():
+    from app import guesses
+
+    root = two_parts()
+    attributes = root.find("part/measure/attributes")
+    second = ET.fromstring("<time><beats>17</beats><beat-type>8</beat-type><!-- confidence: 0.20 --></time>", edit.parse())
+    attributes.insert(list(attributes).index(attributes.find("time")) + 1, second)
+    edit.set_meter(root, 0, 4, 4)
+    times = list(root.find("part/measure").iter("time"))
+    assert len(times) == 2 and all((t.findtext("beats"), t.findtext("beat-type")) == ("4", "4") for t in times)
+    assert [g for g in guesses.find(root) if g["reason"] == "meter"] == []

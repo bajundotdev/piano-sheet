@@ -65,7 +65,21 @@ export interface ScoreInfo {
   annotations?: string[];
   /** Bars of a scan that don't add up to their meter. */
   checkBars?: { index: number; bar: string; parts: { part: number; got: string; want: string }[] }[];
+  /** The reader that read it as handwriting. */
+  reader?: string;
+  /** What the reader was unsure of, for the admin: bar and part count from 1, index from 0. */
+  guesses?: Guess[];
   error?: string;
+}
+
+export interface Guess {
+  /** The note, once the editor is open; none for a time signature. */
+  id: string | null;
+  bar: number;
+  index: number;
+  part: number;
+  reason: "meter" | "stem" | "unsure";
+  suggest: { type: string; dots: number; fits?: boolean } | null;
 }
 
 export interface TimemapEntry {

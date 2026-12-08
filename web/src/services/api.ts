@@ -7,6 +7,12 @@ export class ApiError extends Error {
   }
 }
 
+/** One entry of a validation error's list. */
+const messageOf = (d: unknown): string => {
+  const msg = (d as { msg?: unknown } | null)?.msg;
+  return typeof msg === "string" ? msg : JSON.stringify(d);
+};
+
 /** fetch + JSON with FastAPI's `detail` turned into a readable message. */
 async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const res = await fetch(path, opts);
@@ -17,7 +23,7 @@ async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
     } catch {
       /* not JSON */
     }
-    throw new ApiError(typeof detail === "string" ? detail : JSON.stringify(detail));
+    throw new ApiError(typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map(messageOf).join(" ") : JSON.stringify(detail));
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
 }

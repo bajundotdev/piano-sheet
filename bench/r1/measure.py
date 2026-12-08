@@ -79,6 +79,33 @@ def _score_page(answer: str, reading: str) -> dict:
     }
 
 
+def _unread_page(answer: str) -> dict:
+    """What a page with no reading scores: every answer note missed, nothing right."""
+    from homr.transformer.vocabulary import nonote
+    from validation.ned_score import _events_for_parts, _parse_output
+
+    expected, actual = _parse_output(answer, answer, notes_and_rests_only=True)
+    notes = sum(1 for e in _events_for_parts(expected, actual) if e["exp_pitch"] not in (None, nonote))
+    return {"notes": notes, "wrong_or_missed": notes, "extra": 0, "ned": 100.0, "pitch_ned": 100.0,
+            "rhythm_ned": 100.0, "bars_off": None, "parts": [len(expected), 0]}
+
+
+def _stem_flags(pages: Path, run: Path, names: list[str]) -> dict:
+    """How many H1 pages with stemless notes (source.json mistakes) have a reading carrying a
+    `stem: none` comment, and how many pages without that mistake have one anyway."""
+    stemless = flagged = without = 0
+    for name in names:
+        mistakes = json.loads((pages / name / "source.json").read_text(encoding="utf-8")).get("mistakes", [])
+        reading = run / f"{name}.musicxml"
+        has = reading.exists() and "stem: none" in reading.read_text(encoding="utf-8")
+        if "notes without stems" in mistakes:
+            stemless += 1
+            flagged += has
+        else:
+            without += has
+    return {"flagged": flagged, "stemless_pages": stemless, "flagged_without": without}
+
+
 def score(run: Path, pages: Path) -> dict:
     sys.path.insert(0, str(HERE))
     from build import _bars_add_up
@@ -96,27 +123,35 @@ def score(run: Path, pages: Path) -> dict:
             except Exception as exc:  # a reading music21 can't parse
                 row["bars_off"] = None
                 row["bars_error"] = str(exc)
+        else:
+            # A page that wasn't read misses every note of its answer, so failures can't flatter a reader.
+            row.update(_unread_page((page / "answer.musicxml").read_text(encoding="utf-8")))
+            row["read"] = False
         rows.append(row)
 
-    read = [r for r in rows if "notes" in r]
+    read = [r for r in rows if r.get("read", True)]
     summary = {
         "pages": len(rows), "read": len(read),
-        "wrong_or_missed_per_page": round(statistics.mean(r["wrong_or_missed"] for r in read), 1) if read else None,
-        "extra_per_page": round(statistics.mean(r["extra"] for r in read), 1) if read else None,
-        "note_accuracy": round(100 * (1 - sum(r["wrong_or_missed"] for r in read) / sum(r["notes"] for r in read)), 1) if read else None,
+        "wrong_or_missed_per_page": round(statistics.mean(r["wrong_or_missed"] for r in rows), 1) if rows else None,
+        "extra_per_page": round(statistics.mean(r["extra"] for r in rows), 1) if rows else None,
+        "note_accuracy": round(100 * (1 - sum(r["wrong_or_missed"] for r in rows) / sum(r["notes"] for r in rows)), 1) if rows else None,
         "by_group": {
             g: {
                 "pages": len(rs),
                 "wrong_or_missed_per_page": round(statistics.mean(r["wrong_or_missed"] for r in rs), 1),
                 "ned": round(statistics.mean(r["ned"] for r in rs), 1),
             }
-            for g in dict.fromkeys(r["group"] for r in read)
-            if (rs := [r for r in read if r["group"] == g])
+            for g in dict.fromkeys(r["group"] for r in rows)
+            if (rs := [r for r in rows if r["group"] == g])
         },
     }
+    if len(read) < len(rows):
+        summary["failed_pages"] = [r["page"] for r in rows if not r.get("read", True)]
     if drawn := [r for r in rows if "staves" in r]:
         summary["staves"] = sum(r["staves"] for r in drawn)
         summary["staves_found"] = sum(r.get("staves_found", 0) for r in drawn)
+    if drawn:
+        summary["stem_flags"] = _stem_flags(pages, run, [r["page"] for r in drawn])
     meta = json.loads((run / "run.json").read_text(encoding="utf-8")) if (run / "run.json").exists() else {}
     report = {**meta, "summary": summary, "pages": rows}
     (run / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -127,18 +162,26 @@ def score(run: Path, pages: Path) -> dict:
 def _markdown(report: dict) -> str:
     s = report["summary"]
     lines = [
-        f"# R2 measure, {report.get('date', '?')}, homr {report.get('homr', '?')}", "",
+        f"# {'H1' if report.get('set') == 'h1' else 'R2'} measure, {report.get('date', '?')}, "
+        f"homr {report.get('homr', '?')}" + (f", reader {report['reader']}" if report.get("reader") else ""), "",
         f"{s['read']} of {s['pages']} pages read. Notes right: {s['note_accuracy']} %. "
         f"Wrong or missed notes a page: {s['wrong_or_missed_per_page']}; extra notes a page: {s['extra_per_page']}"
         + (f"; staves found: {s['staves_found']} of {s['staves']}." if "staves" in s else "."), "",
         "| Group | Pages | Wrong or missed a page | OMR-NED % |", "|---|---|---|---|",
     ]
+    if s.get("failed_pages"):
+        lines[4:4] = [f"Pages not read (counted as all notes missed): {', '.join(s['failed_pages'])}.", ""]
+    if "stem_flags" in s:
+        f = s["stem_flags"]
+        lines[4:4] = [(f"Stem flags: {f['flagged']} of {f['stemless_pages']} pages with stemless notes flagged, "
+                       f"{f['flagged_without']} pages flagged without any."), ""]
     lines += [f"| {g} | {v['pages']} | {v['wrong_or_missed_per_page']} | {v['ned']} |" for g, v in s["by_group"].items()]
     lines += ["", "| Page | Notes | Wrong or missed | Extra | NED % | Pitch % | Rhythm % | Bars off | Parts (answer/read) | s |",
               "|---|---|---|---|---|---|---|---|---|---|"]
     for r in report["pages"]:
-        if "notes" not in r:
-            lines.append(f"| {r['page']} | not read: {r.get('error', '?')} | | | | | | | | {r.get('seconds', '')} |")
+        if not r.get("read", True):
+            lines.append(f"| {r['page']} | {r['notes']} | {r['wrong_or_missed']} (not read: {r.get('error', '?')}) | 0 | 100.0 | "
+                         f"100.0 | 100.0 | | {r['parts'][0]}/0 | {r.get('seconds', '')} |")
             continue
         lines.append(f"| {r['page']} | {r['notes']} | {r['wrong_or_missed']} | {r['extra']} | {r['ned']} | "
                      f"{r['pitch_ned']} | {r['rhythm_ned']} | {r['bars_off']} | {r['parts'][0]}/{r['parts'][1]} | {r.get('seconds', '')} |")

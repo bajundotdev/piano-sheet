@@ -52,6 +52,11 @@
 /* ---------- bars to check ---------- */
 .check-band { position: absolute; z-index: 0; pointer-events: none; border-radius: 4px; outline: 2px dashed var(--color-warm); }
 
+/* Notes the reader guessed. The sheet is white paper in dark mode too, so the paper colour stays dark enough there. */
+.page g.guessed, .page g.guessed * { fill: #0b63c5 !important; stroke: #0b63c5; }
+.guess-chip { border-color: var(--color-guess); }
+.guess-chip[aria-pressed="true"] { background: var(--color-guess); color: var(--color-canvas); }
+
 /* ---------- loop ---------- */
 .loop-band {
   position: absolute; z-index: 0; pointer-events: none; border-radius: 4px;
